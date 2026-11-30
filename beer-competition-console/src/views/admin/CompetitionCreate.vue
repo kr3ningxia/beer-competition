@@ -427,7 +427,7 @@
               <label class="wide-field"><span>开户银行 <b>*</b></span><input v-model.trim="collectionDraft.bankName" placeholder="请输入开户银行及支行" /></label>
             </template>
             <label class="wide-field"><span>付款备注要求</span><input v-model.trim="collectionDraft.collectionNote" maxlength="255" placeholder="例如：付款时请备注厂牌名称" /></label>
-            <label class="wide-field"><span>付款咨询联系</span><input v-model.trim="collectionDraft.paymentContact" maxlength="128" placeholder="微信号或手机号，付款的厂商遇到问题时联系" /></label>
+            <label class="wide-field"><span>付款咨询联系 <b>*</b></span><input v-model.trim="collectionDraft.paymentContact" maxlength="128" placeholder="微信号或手机号，付款的厂商遇到问题时联系" /></label>
           </div>
           <div v-if="beerCoinOverview" class="beer-coin-create-hint" :class="{ insufficient: beerCoinInsufficient }">
             <div>
@@ -981,6 +981,11 @@ async function submitDraft() {
   }
   if (isTenantOrganizer.value && bankCollectionEnabled.value && (!collectionDraft.bankAccountName || !collectionDraft.bankAccountNo || !collectionDraft.bankName)) {
     ElMessage.warning('请完整填写收款户名、银行账号和开户银行')
+    scrollToSection('collection-config')
+    return
+  }
+  if (isTenantOrganizer.value && !collectionDraft.paymentContact.trim()) {
+    ElMessage.warning('请填写付款咨询联系（微信号或手机号）')
     scrollToSection('collection-config')
     return
   }

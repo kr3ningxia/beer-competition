@@ -401,7 +401,7 @@
                     <input v-model.trim="collectionForm.collectionNote" :disabled="!collectionEditable" maxlength="255" placeholder="例如：付款时请备注厂牌名称" />
                   </label>
                   <label class="wide-field">
-                    <span>付款咨询联系</span>
+                    <span>付款咨询联系 <b>*</b></span>
                     <input v-model.trim="collectionForm.paymentContact" :disabled="!collectionEditable" maxlength="128" placeholder="微信号或手机号，付款的厂商遇到问题时联系" />
                   </label>
                 </div>
@@ -3712,6 +3712,10 @@ async function saveCollectionConfig() {
   }
   if (collectionBankEnabled.value && (!collectionForm.bankAccountName || !collectionForm.bankAccountNo || !collectionForm.bankName)) {
     ElMessage.warning('请完整填写收款户名、银行账号和开户银行')
+    return
+  }
+  if (isTenantCompetition.value && !collectionForm.paymentContact.trim()) {
+    ElMessage.warning('请填写付款咨询联系（微信号或手机号）')
     return
   }
   collectionSaving.value = true

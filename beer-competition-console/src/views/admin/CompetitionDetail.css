@@ -2489,6 +2489,11 @@ textarea::placeholder {
   gap: 12px;
 }
 
+.collection-config-group label span b {
+  margin-left: 2px;
+  color: #e0b84a;
+}
+
 .hint-marker {
   display: inline-grid;
   width: 20px;
