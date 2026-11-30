@@ -74,7 +74,8 @@
                 <el-dropdown-item command="event">赛事详情</el-dropdown-item>
                 <el-dropdown-item v-if="canSubmitCompetitionEntry(entry)" command="submit">再报一款酒</el-dropdown-item>
                 <el-dropdown-item v-if="entry.canCancel" command="cancel">取消报名</el-dropdown-item>
-                <el-dropdown-item command="refund">{{ refundMenuLabel(entry) }}</el-dropdown-item>
+                <el-dropdown-item v-if="isEntryRefundActive(entry)" command="refund">查看退款进度</el-dropdown-item>
+                <el-dropdown-item v-else-if="entry.canRequestRefund" command="refund">申请退款</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -609,12 +610,6 @@ async function cancelEntryAction(entry) {
   } catch (error) {
     ElMessage.warning(error?.message || '取消报名失败')
   }
-}
-
-function refundMenuLabel(entry) {
-  if (isEntryRefundActive(entry)) return '查看退款进度'
-  if (isEntryRefunded(entry)) return '已退款'
-  return '申请退款'
 }
 
 async function openEditDialog(entry) {
