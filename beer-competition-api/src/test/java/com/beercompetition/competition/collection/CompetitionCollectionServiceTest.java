@@ -12,6 +12,7 @@ import com.beercompetition.pojo.po.Competition;
 import com.beercompetition.pojo.po.CompetitionCollectionConfig;
 import com.beercompetition.pojo.po.FileAsset;
 import com.beercompetition.pojo.po.Organizer;
+import com.beercompetition.properties.PlatformProperties;
 import com.beercompetition.properties.StorageProperties;
 import com.beercompetition.storage.FileStorageService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -35,9 +36,10 @@ class CompetitionCollectionServiceTest {
     private final CompetitionAccessService accessService = mock(CompetitionAccessService.class);
     private final FileStorageService storageService = mock(FileStorageService.class);
     private final StorageProperties storageProperties = new StorageProperties();
+    private final PlatformProperties platformProperties = new PlatformProperties();
     private final CompetitionCollectionServiceImpl service = new CompetitionCollectionServiceImpl(
         configMapper, competitionMapper, organizerMapper, fileAssetMapper, accessService,
-            storageService, storageProperties, new ObjectMapper());
+            storageService, storageProperties, platformProperties, new ObjectMapper());
 
     @Test
     void bankTransferRequiresCompleteAccountDetails() {
@@ -97,6 +99,19 @@ class CompetitionCollectionServiceTest {
         assertThatThrownBy(() -> service.requirePortalPaymentMethodEnabled(1L, EntryPayMethod.BANK_TRANSFER))
                 .isInstanceOf(BaseException.class)
                 .hasMessage("该赛事未开放银行转账");
+    }
+
+    @Test
+    void platformCompetitionExposesServiceWechatContact() {
+        when(competitionMapper.selectById(1L)).thenReturn(Competition.builder()
+                .id(1L).organizerId(1L).status("REGISTRATION_OPEN").build());
+        when(organizerMapper.selectById(1L)).thenReturn(Organizer.builder()
+                .id(1L).organizerType("PLATFORM").status("ACTIVE").build());
+
+        var config = service.getPortalConfig(1L);
+
+        assertThat(config.getTenantCompetition()).isFalse();
+        assertThat(config.getPaymentContact()).isEqualTo("小秘书微信 beerxms");
     }
 
     private void givenTenantCompetition() {

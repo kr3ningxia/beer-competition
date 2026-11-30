@@ -52,6 +52,7 @@ import com.beercompetition.pojo.vo.BankTransferEntryVO;
 import com.beercompetition.pojo.vo.BankTransferVO;
 import com.beercompetition.pojo.vo.BankTransferVoucherVO;
 import com.beercompetition.pojo.vo.FileDownloadVO;
+import com.beercompetition.properties.PlatformProperties;
 import com.beercompetition.properties.StorageProperties;
 import com.beercompetition.service.BankTransferPaymentService;
 import com.beercompetition.service.BatchPaymentService;
@@ -110,6 +111,7 @@ public class BankTransferPaymentServiceImpl implements BankTransferPaymentServic
     private final FileStorageService fileStorageService;
     private final FileAccessService fileAccessService;
     private final StorageProperties storageProperties;
+    private final PlatformProperties platformProperties;
     private final CompetitionAccessService competitionAccessService;
     private final CompetitionCollectionService competitionCollectionService;
 
@@ -122,7 +124,7 @@ public class BankTransferPaymentServiceImpl implements BankTransferPaymentServic
                 .accountNo("121941020210501")
                 .remarkTip("转账时请务必备注厂牌名")
                 .invoiceTip("如需开发票或有任何问题，请联系啤酒事务局小秘书微信")
-                .serviceWechat("beerxms")
+                .serviceWechat(platformProperties.getServiceWechat())
                 .build();
     }
 

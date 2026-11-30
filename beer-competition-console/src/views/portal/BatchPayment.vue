@@ -5,7 +5,7 @@
         <h1>{{ paid ? '报名已完成' : canceled ? '报名已取消' : refunded ? '订单已退款' : bankPending ? '等待到账确认' : '完成统一付款' }}</h1>
         <p v-if="batch">
           {{ batch.competitionName }}
-          <span v-if="paymentContactText" class="payment-contact">· 付款咨询 {{ paymentContactText }}</span>
+          <span v-if="paymentContactText" class="payment-contact">· {{ paymentContactLabel }} {{ paymentContactText }}</span>
         </p>
       </div>
       <RouterLink to="/portal/my">返回我的参赛</RouterLink>
@@ -181,7 +181,7 @@
                 <div><dt>银行账号</dt><dd>{{ bankAccount?.accountNo || '-' }}</dd></div>
                 <div><dt>转账金额</dt><dd>{{ formatCurrency(batch.totalAmount) }}</dd></div>
                 <div v-if="bankAccount?.remarkTip"><dt>收款提示</dt><dd>{{ bankAccount.remarkTip }}</dd></div>
-                <div v-if="paymentContactText"><dt>付款咨询</dt><dd>{{ paymentContactText }}</dd></div>
+                <div v-if="paymentContactText"><dt>{{ paymentContactLabel }}</dt><dd>{{ paymentContactText }}</dd></div>
               </dl>
               <div class="bank-account-actions">
                 <el-button @click="copyBankAccount">复制账户信息</el-button>
@@ -327,9 +327,10 @@ const organizerQrUrl = computed(() => {
 })
 const isWechatPayEnv = computed(() => isWechatBrowser())
 const paymentContactText = computed(() => {
-  if (organizerManaged.value) return collectionConfig.value?.paymentContact || ''
+  if (collectionConfig.value?.paymentContact) return collectionConfig.value.paymentContact
   return bankAccount.value?.serviceWechat ? `小秘书微信 ${bankAccount.value.serviceWechat}` : ''
 })
+const paymentContactLabel = computed(() => (organizerManaged.value ? '付款咨询' : '赛事咨询'))
 const wechatPayAppId = computed(() => wechatPayConfig.value?.appId || '')
 const fulfillmentEntry = computed(() => batch.value?.entries?.find((entry) => !hasDeliveryProgress(entry)) || batch.value?.entries?.[0] || null)
 const fulfillmentLocation = computed(() => ({
@@ -596,7 +597,7 @@ async function copyBankAccount() {
     `开户银行：${account.bankName || ''}`,
     `银行账号：${account.accountNo || ''}`,
     account.remarkTip ? `收款提示：${account.remarkTip}` : '',
-    paymentContactText.value ? `付款咨询：${paymentContactText.value}` : '',
+    paymentContactText.value ? `${paymentContactLabel.value}：${paymentContactText.value}` : '',
   ].filter(Boolean).join('\n')
   await navigator.clipboard.writeText(text)
   ElMessage.success('收款账户信息已复制')

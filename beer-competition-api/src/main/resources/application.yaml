@@ -63,6 +63,8 @@ app:
     admin-refresh-ttl: ${APP_JWT_ADMIN_REFRESH_TTL:43200000}
     portal-refresh-ttl: ${APP_JWT_PORTAL_REFRESH_TTL:2592000000}
     judge-refresh-ttl: ${APP_JWT_JUDGE_REFRESH_TTL:86400000}
+  platform:
+    service-wechat: ${APP_PLATFORM_SERVICE_WECHAT:beerxms}
   sms:
     code-ttl-minutes: ${APP_SMS_CODE_TTL_MINUTES:5}
     mock-enabled: ${APP_SMS_MOCK_ENABLED:false}

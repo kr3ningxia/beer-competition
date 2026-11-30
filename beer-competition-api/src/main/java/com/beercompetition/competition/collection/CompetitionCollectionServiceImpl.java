@@ -17,6 +17,7 @@ import com.beercompetition.pojo.po.FileAsset;
 import com.beercompetition.pojo.po.Organizer;
 import com.beercompetition.pojo.vo.CompetitionCollectionConfigVO;
 import com.beercompetition.pojo.vo.CompetitionCollectionQrVO;
+import com.beercompetition.properties.PlatformProperties;
 import com.beercompetition.properties.StorageProperties;
 import com.beercompetition.storage.FileStorageService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -54,6 +55,7 @@ public class CompetitionCollectionServiceImpl implements CompetitionCollectionSe
     private final CompetitionAccessService competitionAccessService;
     private final FileStorageService fileStorageService;
     private final StorageProperties storageProperties;
+    private final PlatformProperties platformProperties;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -130,6 +132,7 @@ public class CompetitionCollectionServiceImpl implements CompetitionCollectionSe
                     .competitionId(competitionId)
                     .tenantCompetition(false)
                     .enabledMethods(List.of())
+                    .paymentContact("小秘书微信 " + platformProperties.getServiceWechat())
                     .build();
         }
         return toVO(competition, findConfig(competitionId), true);
