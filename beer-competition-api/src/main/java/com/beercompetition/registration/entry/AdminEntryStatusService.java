@@ -12,6 +12,7 @@ import com.beercompetition.mapper.CompetitionMapper;
 import com.beercompetition.mapper.EntryDeliveryMapper;
 import com.beercompetition.mapper.EntryPaymentMapper;
 import com.beercompetition.mapper.EntryRefundMapper;
+import com.beercompetition.mapper.PaymentOrderItemMapper;
 import com.beercompetition.pojo.dto.AdminEntryStatusRequest;
 import com.beercompetition.pojo.enums.CompetitionStatus;
 import com.beercompetition.pojo.enums.EntryDeliveryStatus;
@@ -25,9 +26,12 @@ import com.beercompetition.pojo.po.Competition;
 import com.beercompetition.pojo.po.EntryDelivery;
 import com.beercompetition.pojo.po.EntryPayment;
 import com.beercompetition.pojo.po.EntryRefund;
+import com.beercompetition.pojo.po.PaymentOrderItem;
 import com.beercompetition.pay.WechatPayClient;
 import com.beercompetition.properties.WechatPayProperties;
+import com.beercompetition.registration.payment.EntryPayableDetachService;
 import com.beercompetition.service.BatchPaymentService;
+import com.beercompetition.service.EntryScanLabelService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -75,6 +79,12 @@ public class AdminEntryStatusService {
     private final CompetitionAccessService competitionAccessService;
 
     private final BatchPaymentService batchPaymentService;
+
+    private final EntryPayableDetachService entryPayableDetachService;
+
+    private final EntryScanLabelService entryScanLabelService;
+
+    private final PaymentOrderItemMapper paymentOrderItemMapper;
 
     private final WechatPayClient wechatPayClient;
 
@@ -155,11 +165,27 @@ public class AdminEntryStatusService {
             throw new BaseException("当前状态不能取消报名");
         }
         EntryPayment payment = ensureEntryPayment(entry.getId(), entry.getCompetitionId());
+        String reason = normalizeStatusReason(request);
+
+        // 2) 统一付款订单只拆出当前酒款，其余酒款继续待支付
         if (payment.getPaymentOrderId() != null) {
-            batchPaymentService.cancelUnpaidOrder(payment.getPaymentOrderId(), BaseContext.getCurrentId(),
-                    normalizeStatusReason(request));
+            if (EntryPaymentStatus.PAID.name().equals(payment.getStatus())) {
+                throw new BaseException("已支付报名请通过退款申请处理");
+            }
+            if (EntryPaymentStatus.PENDING_CONFIRM.name().equals(payment.getStatus())) {
+                throw new BaseException("银行转账确认中，请先处理转账记录");
+            }
+            if (!EntryStatus.PENDING_PAYMENT.name().equals(entry.getStatus())) {
+                throw new BaseException("只有待支付酒款可以从统一订单取消");
+            }
+            entryPayableDetachService.detach(entry, payment, reason, "取消报名");
+            entry.setStatus(EntryStatus.CANCELED.name());
+            beerEntryMapper.updateById(entry);
+            entryScanLabelService.disableActiveLabel(entry.getId());
+            writeEntryLog("ENTRY_CANCEL", entry.getUuid(), buildStatusLogSummary("取消报名", reason));
             return;
         }
+
         payment = entryPaymentMapper.selectOne(new LambdaQueryWrapper<EntryPayment>()
                 .eq(EntryPayment::getId, payment.getId()).last("LIMIT 1 FOR UPDATE"));
         entry = requireEntry(entryId);
@@ -189,13 +215,32 @@ public class AdminEntryStatusService {
             payment.setWechatTradeStateDesc("管理端取消报名已关闭微信支付");
         }
 
-        // 2) 更新支付记录并标记取消
+        // 3) 更新支付记录并标记取消
         payment.setStatus(EntryPaymentStatus.CANCELED.name());
-        payment.setConfirmRemark(normalizeStatusReason(request));
+        payment.setConfirmRemark(reason);
         entryPaymentMapper.updateById(payment);
         entry.setStatus(EntryStatus.CANCELED.name());
         beerEntryMapper.updateById(entry);
-        writeEntryLog("ENTRY_CANCEL", entry.getUuid(), buildStatusLogSummary("取消报名", normalizeStatusReason(request)));
+        entryScanLabelService.disableActiveLabel(entry.getId());
+        writeEntryLog("ENTRY_CANCEL", entry.getUuid(), buildStatusLogSummary("取消报名", reason));
+    }
+
+    /**
+     * 整单取消统一付款订单，所有成员酒款一起退出报名。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int cancelOrder(Long entryId, AdminEntryStatusRequest request) {
+        BeerEntry entry = requireEntry(entryId);
+        EntryPayment payment = ensureEntryPayment(entry.getId(), entry.getCompetitionId());
+        if (payment.getPaymentOrderId() == null) {
+            throw new BaseException("该酒款不在统一付款订单内");
+        }
+        String reason = normalizeRequired(request == null ? null : request.getReason(), "请填写整单取消原因");
+        long memberCount = paymentOrderItemMapper.selectCount(new LambdaQueryWrapper<PaymentOrderItem>()
+                .eq(PaymentOrderItem::getPaymentOrderId, payment.getPaymentOrderId())
+                .ne(PaymentOrderItem::getStatus, EntryPaymentStatus.CANCELED.name()));
+        batchPaymentService.cancelUnpaidOrder(payment.getPaymentOrderId(), BaseContext.getCurrentId(), reason);
+        return (int) memberCount;
     }
 
     private String buildStatusLogSummary(String action, String reason) {

@@ -14,6 +14,7 @@ import com.beercompetition.mapper.CompetitionStyleConfigMapper;
 import com.beercompetition.mapper.EntryFieldConfigMapper;
 import com.beercompetition.mapper.EntryPaymentMapper;
 import com.beercompetition.mapper.EntryRefundMapper;
+import com.beercompetition.mapper.PaymentOrderMapper;
 import com.beercompetition.pojo.dto.PortalEntryUpdateRequest;
 import com.beercompetition.pojo.enums.CompetitionStatus;
 import com.beercompetition.pojo.enums.EntryPayMethod;
@@ -27,8 +28,11 @@ import com.beercompetition.pojo.po.CompetitionStyleConfig;
 import com.beercompetition.pojo.po.EntryFieldConfig;
 import com.beercompetition.pojo.po.EntryPayment;
 import com.beercompetition.pojo.po.EntryRefund;
+import com.beercompetition.pojo.po.PaymentOrder;
 import com.beercompetition.pojo.po.PortalAccount;
+import com.beercompetition.registration.payment.EntryPayableDetachService;
 import com.beercompetition.pojo.vo.EntryDetailVO;
+import com.beercompetition.service.EntryScanLabelService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -72,6 +76,14 @@ public class PortalEntryMutationService {
     private final EntryPaymentMapper entryPaymentMapper;
 
     private final EntryRefundMapper entryRefundMapper;
+
+    private final PaymentOrderMapper paymentOrderMapper;
+
+    private final EntryScanLabelService entryScanLabelService;
+
+    private final EntryPayableDetachService entryPayableDetachService;
+
+    private final PortalEntryCancelPolicy portalEntryCancelPolicy;
 
     private final EntryFieldConfigMapper entryFieldConfigMapper;
 
@@ -130,24 +142,25 @@ public class PortalEntryMutationService {
         // 1) 查询厂商酒款并校验取消条件
         PortalAccount account = portalAccountAccessService.requireCurrentAccount();
         BeerEntry entry = requireOwnedEntry(entryId, account.getBreweryId());
-        if (!EntryStatus.PENDING_PAYMENT.name().equals(entry.getStatus())) {
-            throw new BaseException("当前酒款不能取消报名");
+        if (EntryStatus.CANCELED.name().equals(entry.getStatus())) {
+            return portalEntryViewAssembler.toEntryDetailVO(beerEntryMapper.selectById(entry.getId()));
         }
-        EntryPayment payment = ensureEntryPayment(entry.getId(), entry.getCompetitionId());
-        assertStandalonePaymentAction(payment, "该酒款已加入统一付款订单，不能单独取消报名");
-        if (EntryPaymentStatus.PAID.name().equals(payment.getStatus())) {
-            throw new BaseException("已支付报名请通过退款申请处理");
-        }
-        if (EntryPaymentStatus.PENDING_CONFIRM.name().equals(payment.getStatus())) {
-            throw new BaseException("银行转账确认中，请先修改或等待转账确认");
+        Competition competition = competitionMapper.selectById(entry.getCompetitionId());
+        EntryPayment payment = findEntryPayment(entry.getId());
+        PaymentOrder paymentOrder = payment == null || payment.getPaymentOrderId() == null
+                ? null : paymentOrderMapper.selectById(payment.getPaymentOrderId());
+        PortalEntryCancelPolicy.CancelDecision decision = portalEntryCancelPolicy.evaluate(
+                entry, competition, payment, paymentOrder, LocalDateTime.now());
+        if (!decision.allowed()) {
+            throw new BaseException(decision.disabledReason());
         }
 
-        // 2) 取消未付款报名并返回详情
-        payment.setStatus(EntryPaymentStatus.CANCELED.name());
-        payment.setConfirmRemark("厂商取消报名");
-        entryPaymentMapper.updateById(payment);
+        // 2) 统一付款订单只拆出当前酒款，其余酒款继续待支付
+        payment = ensureEntryPayment(entry.getId(), entry.getCompetitionId());
+        entryPayableDetachService.detach(entry, payment, "厂商取消报名", "厂商取消报名");
         entry.setStatus(EntryStatus.CANCELED.name());
         beerEntryMapper.updateById(entry);
+        entryScanLabelService.disableActiveLabel(entry.getId());
         writeEntryLog("ENTRY_PORTAL_CANCEL", entry.getUuid(), "厂商取消报名");
         return portalEntryViewAssembler.toEntryDetailVO(beerEntryMapper.selectById(entry.getId()));
     }
@@ -312,12 +325,6 @@ public class PortalEntryMutationService {
                 .build();
         entryPaymentMapper.insert(created);
         return created;
-    }
-
-    private void assertStandalonePaymentAction(EntryPayment payment, String message) {
-        if (payment != null && payment.getPaymentOrderId() != null) {
-            throw new BaseException(message);
-        }
     }
 
     private BigDecimal resolveEntryFee(Competition competition, LocalDateTime now) {

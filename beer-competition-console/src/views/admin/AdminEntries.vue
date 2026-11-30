@@ -2,6 +2,9 @@
   <div class="admin-entries-page">
     <AdminPageHeader title="酒款管理">
       <template #actions>
+        <button v-if="filters.status === 'CANCELED' && entries.length" class="tool-button danger" type="button" @click="openBatchDelete">
+          清理本页 {{ entries.length }} 款
+        </button>
         <button class="tool-button" type="button" @click="resetFilters">
           <RefreshLeft />
           重置筛选
@@ -135,7 +138,11 @@
             <span :class="['state-pill', deliveryTone(entry.deliveryStatus)]">{{ deliveryLabel(entry.deliveryStatus) }}</span>
             <span class="time-cell">{{ formatTime(entry.lastModifiedAt || entry.submittedAt) }}</span>
             <div class="row-actions">
-              <template v-if="hasRefundPriority(entry)">
+              <template v-if="entry.status === 'CANCELED'">
+                <button type="button" @click="openDetail(entry.id, 'profile')">查看</button>
+                <button v-if="canDeleteEntry(entry)" class="danger" type="button" @click="openDeleteDialog(entry)">删除</button>
+              </template>
+              <template v-else-if="hasRefundPriority(entry)">
                 <button class="danger priority-action" type="button" @click="openRefundDetail(entry)">退款处理</button>
                 <button type="button" @click="openDetail(entry.id, 'profile')">查看</button>
               </template>
@@ -309,7 +316,8 @@
               <button type="button" :disabled="!detail.canConfirmPayment" @click="runDetailStatusAction('payment')">人工确认收款</button>
               <button type="button" :disabled="!detail.canMarkStored" @click="runDetailStatusAction('stored')">确认入库</button>
               <button v-if="detail.stored || detail.deliveryStatus === 'RECEIVED'" class="danger" type="button" :disabled="!detail.canUnmarkStored" @click="runDetailStatusAction('unmarkStored')">撤销入库</button>
-              <button class="danger" type="button" :disabled="!detail.canCancel" @click="runDetailStatusAction('cancel')">取消报名</button>
+              <button class="danger" type="button" :disabled="!detail.canCancel" @click="runDetailStatusAction('cancel')">取消这一款</button>
+              <button v-if="detail.canCancelOrder" class="danger" type="button" @click="runDetailStatusAction('cancelOrder')">整单取消（{{ detail.payment?.paymentOrderMemberCount ?? '-' }} 款）</button>
             </div>
           </section>
 
@@ -509,11 +517,44 @@
           <span><small>分桌/评分</small><strong>{{ deleteDialog.impact.roundAssignmentCount }}/{{ deleteDialog.impact.scoreRecordCount }}</strong></span>
           <span><small>结果/奖项</small><strong>{{ deleteDialog.impact.roundResultCount }}/{{ deleteDialog.impact.awardResultCount }}</strong></span>
         </div>
+        <div v-if="deleteDialog.impact?.paymentOrderId" class="confirm-summary">
+          <span><small>所属订单</small><strong>{{ deleteDialog.impact.paymentOrderNo || deleteDialog.impact.paymentOrderId }}</strong></span>
+          <span><small>整单</small><strong>{{ deleteDialog.impact.orderMemberCount }} 款 · {{ paymentLabel(deleteDialog.impact.paymentOrderStatus) }}</strong></span>
+          <span><small>整单应付</small><strong>{{ formatMoney(deleteDialog.impact.paymentOrderAmount) }}</strong></span>
+        </div>
+        <p v-if="deleteDialog.impact?.blockerMessage" class="confirm-blocker">{{ deleteDialog.impact.blockerMessage }}</p>
+        <p v-if="deleteDialog.impact?.orderAdjustRequired" class="confirm-copy">
+          <template v-if="deleteDialog.impact.orderMemberCount > 1">
+            这款酒属于待支付的统一订单。删除后只移除这一款，其余 {{ deleteDialog.impact.orderMemberCount - 1 }} 款仍待支付，整单应付会调整为
+            {{ formatMoney(deleteRemainingAmount) }}，原支付二维码将失效。
+          </template>
+          <template v-else>
+            这是订单内的最后一款酒，删除后订单会关闭，原支付二维码将失效。
+          </template>
+        </p>
         <label class="confirm-reason"><span>删除原因</span><textarea v-model.trim="deleteDialog.reason" maxlength="500" placeholder="请填写删除原因"></textarea></label>
         <label class="confirm-reason"><span>输入短编号：{{ deleteDialog.impact?.shortCode || '-' }}</span><input v-model.trim="deleteDialog.confirmationCode" placeholder="输入酒款短编号" /></label>
         <label v-if="deleteDialog.impact?.paymentStatus === 'PAID'" class="confirm-check"><input v-model="deleteDialog.manualRefunded" type="checkbox" /> 我已完成退款，并确认保留财务记录</label>
         <label v-if="deleteDialog.impact?.highRisk" class="confirm-check"><input v-model="deleteDialog.highRiskConfirmed" type="checkbox" /> 我确认这是一项高风险删除操作</label>
-        <footer><button class="confirm-button ghost" type="button" :disabled="deleteDialog.loading" @click="closeDeleteDialog">取消</button><button class="confirm-button primary danger" type="button" :disabled="deleteDialog.loading || !canSubmitDelete" @click="confirmDeleteEntry">{{ deleteDialog.loading ? '删除中' : '确认删除' }}</button></footer>
+        <footer>
+          <button v-if="deleteBlockerAction" class="confirm-button ghost" type="button" @click="handleDeleteBlockerAction">{{ deleteBlockerAction.label }}</button>
+          <button class="confirm-button ghost" type="button" :disabled="deleteDialog.loading" @click="closeDeleteDialog">取消</button>
+          <button class="confirm-button primary danger" type="button" :disabled="deleteDialog.loading || !canSubmitDelete" @click="confirmDeleteEntry">{{ deleteDialog.loading ? '删除中' : '确认删除' }}</button>
+        </footer>
+      </section>
+    </div>
+
+    <div v-if="batchDeleteDialog.open" class="stage-confirm-backdrop" @click.self="closeBatchDelete">
+      <section class="stage-confirm-dialog danger-dialog" role="dialog" aria-modal="true" aria-labelledby="batch-delete-entry-title">
+        <header><span class="confirm-kicker">危险操作</span><h2 id="batch-delete-entry-title">清理已取消酒款</h2></header>
+        <p class="confirm-copy">将删除当前页 {{ batchDeleteCount }} 款已取消酒款，财务与操作记录会保留；存在未结退款或评审数据的酒款会阻止本次操作。</p>
+        <label class="confirm-reason"><span>删除原因</span><textarea v-model.trim="batchDeleteDialog.reason" maxlength="500" placeholder="请填写删除原因"></textarea></label>
+        <footer>
+          <button class="confirm-button ghost" type="button" :disabled="batchDeleteDialog.loading" @click="closeBatchDelete">取消</button>
+          <button class="confirm-button primary danger" type="button" :disabled="batchDeleteDialog.loading || !batchDeleteDialog.reason.trim()" @click="confirmBatchDelete">
+            {{ batchDeleteDialog.loading ? '删除中' : `确认删除 ${batchDeleteCount} 款` }}
+          </button>
+        </footer>
       </section>
     </div>
   </div>
@@ -529,6 +570,7 @@ import QRCode from 'qrcode'
 import {
   approveEntryRefund,
   cancelEntry,
+  cancelEntryOrder,
   confirmOfflineEntryRefund,
   registerOfflineEntryRefund,
   confirmEntryPayment,
@@ -544,6 +586,7 @@ import {
   unmarkEntryStored,
   updateAdminEntry,
   administrativelyDeleteEntry,
+  batchDeleteAdminEntries,
 } from '@/api/admin'
 import { JUDGE_H5_BASE_URL } from '@/config'
 import { isValidAbvInput, normalizeAbvInput } from '@/utils/formatters'
@@ -584,14 +627,24 @@ const entryConfirm = reactive({
   payload: null,
 })
 const deleteDialog = reactive({ open: false, loading: false, impact: null, entryId: null, reason: '', confirmationCode: '', manualRefunded: false, highRiskConfirmed: false })
+const batchDeleteDialog = reactive({ open: false, loading: false, reason: '' })
 const scanDialog = reactive({ open: false, message: '将二维码放入取景框内', manualCode: '' })
 const scanFocusId = ref(null)
 let qrReader = null
 let scanLocked = false
 let scanFocusTimer = null
-const canSubmitDelete = computed(() => Boolean(deleteDialog.reason.trim() && deleteDialog.confirmationCode.trim()
-  && (!deleteDialog.impact?.highRisk || deleteDialog.highRiskConfirmed)
-  && (deleteDialog.impact?.paymentStatus !== 'PAID' || deleteDialog.manualRefunded)))
+const canSubmitDelete = computed(() => Boolean(deleteDialog.impact && !deleteDialog.impact.blockerCode
+  && deleteDialog.reason.trim() && deleteDialog.confirmationCode.trim()
+  && (!deleteDialog.impact.highRisk || deleteDialog.highRiskConfirmed)
+  && (deleteDialog.impact.paymentStatus !== 'PAID' || deleteDialog.manualRefunded)))
+const deleteRemainingAmount = computed(() => deleteDialog.impact?.remainingPayableAmount ?? null)
+const deleteBlockerAction = computed(() => {
+  const code = deleteDialog.impact?.blockerCode
+  if (code === 'BANK_TRANSFER_PENDING') return { label: '去银行转账页', type: 'transfer' }
+  if (code === 'REFUND_IN_PROGRESS') return { label: '去退款处理', type: 'refund' }
+  return null
+})
+const batchDeleteCount = computed(() => entries.value.filter((entry) => entry.status === 'CANCELED').length)
 
 const filters = reactive({
   competitionId: '',
@@ -830,6 +883,16 @@ async function applyScannedCode(code) {
   boxNumberOptions.value = []
   router.replace({ path: '/admin/entries', query: { keyword: code } })
   await loadEntries()
+
+  // 默认列表不含已取消酒款，扫到已取消标签时再按已取消视图查询一次。
+  let canceledHit = false
+  if (!total.value) {
+    filters.status = 'CANCELED'
+    router.replace({ path: '/admin/entries', query: { keyword: code, status: 'CANCELED' } })
+    await loadEntries()
+    canceledHit = Boolean(total.value)
+  }
+
   const matched = entries.value.find((entry) => matchesScanCode(entry, code))
   if (!total.value) {
     ElMessage.warning('没有找到对应酒款，请确认二维码属于当前后台管理的比赛')
@@ -840,6 +903,10 @@ async function applyScannedCode(code) {
   scanFocusTimer = window.setTimeout(() => {
     scanFocusId.value = null
   }, 2600)
+  if (canceledHit) {
+    ElMessage.warning('该酒款已取消报名，已切换到「已取消」视图')
+    return
+  }
   ElMessage.success(matched ? `已定位到 ${matched.name || matched.shortCode || '酒款'}` : `已筛选出 ${total.value} 款酒款`)
 }
 
@@ -997,11 +1064,26 @@ function closeDeleteDialog() {
   deleteDialog.open = false
 }
 
+function handleDeleteBlockerAction() {
+  const action = deleteBlockerAction.value
+  if (!action) return
+  if (action.type === 'transfer') {
+    deleteDialog.open = false
+    router.push('/admin/bank-transfers')
+    return
+  }
+  if (action.type === 'refund') {
+    const entryId = deleteDialog.entryId
+    deleteDialog.open = false
+    openDetail(entryId, 'refund')
+  }
+}
+
 async function confirmDeleteEntry() {
   if (!canSubmitDelete.value) return
   deleteDialog.loading = true
   try {
-    await administrativelyDeleteEntry(deleteDialog.entryId, {
+    const result = await administrativelyDeleteEntry(deleteDialog.entryId, {
       reason: deleteDialog.reason,
       confirmationCode: deleteDialog.confirmationCode,
       paymentDisposition: deleteDialog.manualRefunded ? 'MANUAL_REFUNDED' : 'NONE',
@@ -1011,9 +1093,53 @@ async function confirmDeleteEntry() {
     deleteDialog.open = false
     if (detail.value?.id === deletedId) closeDetail()
     await loadEntries()
-    ElMessage.success('酒款已删除')
+    ElMessage.success(deleteResultText(result))
   } finally {
     deleteDialog.loading = false
+  }
+}
+
+function deleteResultText(result) {
+  if (result?.orderCanceled) return '酒款已删除；整单已取消'
+  const remaining = Number(result?.remainingPayableAmount ?? -1)
+  const count = Number(result?.canceledMemberCount || 0)
+  if (remaining >= 0) {
+    return `酒款已删除；整单剩余 ${count} 款待支付，应付 ${formatMoney(remaining)}`
+  }
+  return '酒款已删除'
+}
+
+function canDeleteEntry(entry) {
+  if (entry?.status !== 'CANCELED') return false
+  return !['REQUESTED', 'APPROVED', 'PROCESSING'].includes(entry?.refundStatus)
+}
+
+function openBatchDelete() {
+  if (!batchDeleteCount.value) return
+  batchDeleteDialog.open = true
+  batchDeleteDialog.reason = ''
+  batchDeleteDialog.loading = false
+}
+
+function closeBatchDelete() {
+  if (batchDeleteDialog.loading) return
+  batchDeleteDialog.open = false
+}
+
+async function confirmBatchDelete() {
+  const entryIds = entries.value.filter((entry) => entry.status === 'CANCELED').map((entry) => entry.id)
+  if (!entryIds.length || !batchDeleteDialog.reason.trim()) return
+  batchDeleteDialog.loading = true
+  try {
+    const result = await batchDeleteAdminEntries({
+      entryIds,
+      reason: batchDeleteDialog.reason.trim(),
+    })
+    batchDeleteDialog.open = false
+    await loadEntries()
+    ElMessage.success(`已删除 ${result?.deletedCount || entryIds.length} 款已取消酒款`)
+  } finally {
+    batchDeleteDialog.loading = false
   }
 }
 
@@ -1241,23 +1367,43 @@ async function runDetailStatusAction(type) {
     return
   }
   if (type === 'cancel') {
-    const aggregate = Boolean(current.payment?.paymentOrderId)
+    const inOrder = Boolean(current.payment?.paymentOrderId)
     openEntryConfirm({
       action: 'status',
       kicker: '报名处理',
-      title: aggregate ? '确认取消整批报名？' : '确认取消报名？',
-      copy: aggregate
-        ? '这款酒属于统一付款订单，取消后整批酒款都会退出报名。请先核对付款情况。'
+      title: '确认取消这一款？',
+      copy: inOrder
+        ? '取消后只影响这一款，同一订单内的其他酒款仍待支付，整单应付金额会相应减少'
         : '取消后，该酒款会退出后续分桌、评审和结果流程；已产生的记录仍会保留用于追溯',
       summary: entrySummaryItems(current, [
         { label: '支付', value: paymentLabel(current.paymentStatus) },
-        { label: '取消范围', value: aggregate ? '统一订单内全部酒款' : '当前酒款' },
+        { label: '取消范围', value: '当前酒款' },
       ]),
       confirmText: '确认取消',
       loadingText: '取消中',
       reasonLabel: '处理原因',
-      reasonPlaceholder: aggregate ? '请填写整批取消原因' : '可填写取消报名的现场说明',
-      reasonRequired: aggregate,
+      reasonPlaceholder: '可填写取消报名的现场说明',
+      reasonRequired: false,
+      payload: { type },
+    })
+    return
+  }
+  if (type === 'cancelOrder') {
+    const memberCount = current.payment?.paymentOrderMemberCount ?? '-'
+    openEntryConfirm({
+      action: 'status',
+      kicker: '报名处理',
+      title: '确认整单取消？',
+      copy: `取消后，该订单内 ${memberCount} 款酒会一起退出报名；需要继续参赛时要重新报名`,
+      summary: entrySummaryItems(current, [
+        { label: '支付', value: paymentLabel(current.paymentStatus) },
+        { label: '取消范围', value: `统一订单内全部 ${memberCount} 款` },
+      ]),
+      confirmText: '确认整单取消',
+      loadingText: '取消中',
+      reasonLabel: '整单取消原因',
+      reasonPlaceholder: '请填写整单取消原因',
+      reasonRequired: true,
       payload: { type },
     })
     return
@@ -1309,6 +1455,7 @@ async function executeDetailStatusAction(type, reason = statusReason.value, boxN
   if (type === 'stored') await markEntryStored(current.id, payload)
   if (type === 'unmarkStored') await unmarkEntryStored(current.id, payload)
   if (type === 'cancel') await cancelEntry(current.id, payload)
+  if (type === 'cancelOrder') await cancelEntryOrder(current.id, payload)
   detail.value = await fetchAdminEntryDetail(current.id)
   await loadBoxNumberOptions(detail.value.competitionId)
   syncEditForm()
@@ -1375,6 +1522,7 @@ function statusActionLabel(type) {
   if (type === 'payment') return '支付已确认'
   if (type === 'stored') return '入库已确认'
   if (type === 'unmarkStored') return '入库已撤销'
+  if (type === 'cancelOrder') return '整单已取消'
   return '报名已取消'
 }
 
@@ -1383,7 +1531,7 @@ function entryStatusLabel(value) {
 }
 
 function paymentLabel(value) {
-  return { UNPAID: '待支付', PENDING_CONFIRM: '等待转账确认', EXPIRED: '支付已过期', PAID: '已支付', REFUNDED: '已退款', CANCELED: '已取消' }[value] || value || '-'
+  return { UNPAID: '待支付', PENDING_CONFIRM: '等待转账确认', EXPIRED: '支付已过期', PAID: '已支付', REFUNDED: '已退款', PARTIALLY_REFUNDED: '部分退款', CANCELED: '已取消' }[value] || value || '-'
 }
 
 function paymentMethodLabel(value) {
@@ -1772,6 +1920,16 @@ button:disabled {
 .confirm-copy {
   color: #bfd0d7;
   line-height: 1.65;
+}
+
+.confirm-blocker {
+  padding: 10px 12px;
+  color: #ffb4a8;
+  font-size: 13px;
+  line-height: 1.55;
+  border: 1px solid rgba(220, 91, 70, 0.36);
+  border-radius: 8px;
+  background: rgba(140, 42, 30, 0.16);
 }
 
 .confirm-summary {

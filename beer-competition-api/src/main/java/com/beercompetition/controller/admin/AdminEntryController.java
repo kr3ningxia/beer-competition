@@ -5,10 +5,12 @@ import com.beercompetition.common.result.Result;
 import com.beercompetition.controller.support.FileResponseHelper;
 import com.beercompetition.pojo.dto.AdminEntryStatusRequest;
 import com.beercompetition.pojo.dto.AdminOfflineRefundRequest;
+import com.beercompetition.pojo.dto.AdminEntryBatchDeleteRequest;
 import com.beercompetition.pojo.dto.AdminEntryDeleteRequest;
 import com.beercompetition.pojo.dto.AdminEntryUpdateRequest;
 import com.beercompetition.pojo.vo.AdminEntryDetailVO;
 import com.beercompetition.pojo.vo.AdminEntryDeleteImpactVO;
+import com.beercompetition.pojo.vo.AdminEntryDeleteResultVO;
 import com.beercompetition.pojo.vo.AdminEntryVO;
 import com.beercompetition.registration.entry.AdminEntryService;
 import com.beercompetition.registration.payment.EntryPaymentAdminService;
@@ -85,13 +87,20 @@ public class AdminEntryController {
     }
 
     /**
-     * 执行带确认信息的管理端酒款删除。
+     * 执行带确认信息的管理端酒款删除。统一订单内的待支付酒款会先整单取消。
      */
     @PostMapping("/entries/{id}/administrative-delete")
-    public Result<String> administrativelyDeleteEntry(@PathVariable Long id,
-                                                       @RequestBody @Valid AdminEntryDeleteRequest request) {
-        adminEntryService.administrativelyDeleteEntry(id, request);
-        return Result.success("酒款已删除");
+    public Result<AdminEntryDeleteResultVO> administrativelyDeleteEntry(@PathVariable Long id,
+                                                                       @RequestBody @Valid AdminEntryDeleteRequest request) {
+        return Result.success(adminEntryService.administrativelyDeleteEntry(id, request));
+    }
+
+    /**
+     * 批量清理已取消酒款。
+     */
+    @PostMapping("/entries/batch-delete")
+    public Result<AdminEntryDeleteResultVO> batchDeleteEntries(@RequestBody @Valid AdminEntryBatchDeleteRequest request) {
+        return Result.success(adminEntryService.administrativelyDeleteEntries(request));
     }
 
     /**
@@ -125,13 +134,22 @@ public class AdminEntryController {
     }
 
     /**
-     * 后台取消指定报名。
+     * 后台取消指定报名。统一付款订单内只取消当前酒款。
      */
     @PostMapping("/entries/{id}/cancel")
     public Result<String> cancelEntry(@PathVariable Long id,
                                       @RequestBody(required = false) @Valid AdminEntryStatusRequest request) {
         adminEntryService.cancelEntry(id, request);
         return Result.success("取消成功");
+    }
+
+    /**
+     * 整单取消统一付款订单，订单内全部酒款一起退出报名。
+     */
+    @PostMapping("/entries/{id}/cancel-order")
+    public Result<Integer> cancelOrder(@PathVariable Long id,
+                                       @RequestBody(required = false) @Valid AdminEntryStatusRequest request) {
+        return Result.success(adminEntryService.cancelOrder(id, request));
     }
 
     /**

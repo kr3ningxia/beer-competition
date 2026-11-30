@@ -126,6 +126,20 @@ public class EntryScanLabelServiceImpl implements EntryScanLabelService {
     }
 
     @Override
+    public Map<Long, EntryScanLabel> listLatestLabels(Collection<Long> beerEntryIds) {
+        // 1) 批量查询作品最新标签，包含已禁用标签，用于删除前的短编号核对
+        if (beerEntryIds == null || beerEntryIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, EntryScanLabel> latestByEntryId = new LinkedHashMap<>();
+        entryScanLabelMapper.selectList(new LambdaQueryWrapper<EntryScanLabel>()
+                        .in(EntryScanLabel::getBeerEntryId, beerEntryIds)
+                        .orderByDesc(EntryScanLabel::getId))
+                .forEach(label -> latestByEntryId.putIfAbsent(label.getBeerEntryId(), label));
+        return latestByEntryId;
+    }
+
+    @Override
     public void disableActiveLabel(Long beerEntryId) {
         entryScanLabelMapper.update(null, new LambdaUpdateWrapper<EntryScanLabel>()
                 .set(EntryScanLabel::getStatus, EntryScanLabelStatus.DISABLED.name())

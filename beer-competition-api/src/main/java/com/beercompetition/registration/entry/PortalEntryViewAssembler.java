@@ -7,6 +7,7 @@ import com.beercompetition.mapper.CompetitionMapper;
 import com.beercompetition.mapper.EntryDeliveryMapper;
 import com.beercompetition.mapper.EntryPaymentMapper;
 import com.beercompetition.mapper.EntryRefundMapper;
+import com.beercompetition.mapper.PaymentOrderItemMapper;
 import com.beercompetition.mapper.PaymentOrderMapper;
 import com.beercompetition.pojo.enums.CompetitionType;
 import com.beercompetition.pojo.enums.CompetitionStatus;
@@ -26,6 +27,7 @@ import com.beercompetition.pojo.po.EntryDelivery;
 import com.beercompetition.pojo.po.EntryPayment;
 import com.beercompetition.pojo.po.EntryRefund;
 import com.beercompetition.pojo.po.PaymentOrder;
+import com.beercompetition.pojo.po.PaymentOrderItem;
 import com.beercompetition.pojo.vo.EntryDeliveryVO;
 import com.beercompetition.pojo.vo.EntryDetailVO;
 import com.beercompetition.pojo.vo.EntryExtraFieldVO;
@@ -71,6 +73,10 @@ public class PortalEntryViewAssembler {
 
     private final PaymentOrderMapper paymentOrderMapper;
 
+    private final PaymentOrderItemMapper paymentOrderItemMapper;
+
+    private final PortalEntryCancelPolicy portalEntryCancelPolicy;
+
     private final EntryDeliveryMapper entryDeliveryMapper;
 
     private final BeerEntryExtraFieldMapper beerEntryExtraFieldMapper;
@@ -91,6 +97,8 @@ public class PortalEntryViewAssembler {
         boolean resultPublished = isResultPublished(competition, entry);
         PortalEntryEditPolicy.EditDecision editDecision =
                 portalEntryEditPolicy.evaluate(entry, competition, refund, resultPublished);
+        PortalEntryCancelPolicy.CancelDecision cancelDecision =
+                portalEntryCancelPolicy.evaluate(entry, competition, payment, paymentOrder, LocalDateTime.now());
         return EntryDetailVO.builder()
                 .id(entry.getId())
                 .uuid(entry.getUuid())
@@ -125,6 +133,8 @@ public class PortalEntryViewAssembler {
                 .refundProcessedAt(refund == null ? null : refund.getProcessedTime())
                 .refundApprovalMode(resolveRefundApprovalMode(competition).name())
                 .canRequestRefund(canRequestRefund(entry, competition, payment, refund))
+                .canCancel(cancelDecision.allowed())
+                .cancelDisabledReason(cancelDecision.disabledReason())
                 .canUpdateInfo(editDecision.allowed())
                 .updateInfoDisabledReason(editDecision.disabledReason())
                 .delivery(toEntryDeliveryVO(delivery))
@@ -153,6 +163,8 @@ public class PortalEntryViewAssembler {
         boolean resultPublished = isResultPublished(competition, entry);
         PortalEntryEditPolicy.EditDecision editDecision =
                 portalEntryEditPolicy.evaluate(entry, competition, refund, resultPublished);
+        PortalEntryCancelPolicy.CancelDecision cancelDecision =
+                portalEntryCancelPolicy.evaluate(entry, competition, payment, paymentOrder, LocalDateTime.now());
         return EntrySummaryVO.builder()
                 .id(entry.getId())
                 .uuid(entry.getUuid())
@@ -185,6 +197,8 @@ public class PortalEntryViewAssembler {
                 .refundProcessedAt(refund == null ? null : refund.getProcessedTime())
                 .refundApprovalMode(resolveRefundApprovalMode(competition).name())
                 .canRequestRefund(canRequestRefund(entry, competition, payment, refund))
+                .canCancel(cancelDecision.allowed())
+                .cancelDisabledReason(cancelDecision.disabledReason())
                 .canUpdateInfo(editDecision.allowed())
                 .updateInfoDisabledReason(editDecision.disabledReason())
                 .delivery(toEntryDeliveryVO(delivery))
@@ -296,8 +310,17 @@ public class PortalEntryViewAssembler {
     }
 
     private EntryPaymentVO toEntryPaymentVO(EntryPayment payment, Competition competition) {
+        PaymentOrder order = findPaymentOrder(payment);
+        Integer orderMemberCount = order == null ? null
+                : Math.toIntExact(paymentOrderItemMapper.selectCount(new LambdaQueryWrapper<PaymentOrderItem>()
+                .eq(PaymentOrderItem::getPaymentOrderId, order.getId())
+                .ne(PaymentOrderItem::getStatus, EntryPaymentStatus.CANCELED.name())));
         return EntryPaymentVO.builder()
                 .paymentOrderId(payment == null ? null : payment.getPaymentOrderId())
+                .paymentOrderNo(order == null ? null : order.getOrderNo())
+                .paymentOrderAmount(order == null ? null : order.getAmount())
+                .paymentOrderStatus(order == null ? null : order.getStatus())
+                .paymentOrderMemberCount(orderMemberCount)
                 .status(payment == null ? EntryPaymentStatus.UNPAID.name() : payment.getStatus())
                 .payMethod(resolvePayMethod(payment == null ? null : payment.getPayMethod()))
                 .amount(payment == null ? competition == null ? null : competition.getEntryFee() : payment.getAmount())

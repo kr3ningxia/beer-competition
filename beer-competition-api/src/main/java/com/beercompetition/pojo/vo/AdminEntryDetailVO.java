@@ -52,6 +52,7 @@ public class AdminEntryDetailVO {
     private Boolean canMarkStored;
     private Boolean canUnmarkStored;
     private Boolean canCancel;
+    private Boolean canCancelOrder;
     private Boolean canApproveRefund;
     private Boolean canRejectRefund;
     private Boolean canRetryRefund;

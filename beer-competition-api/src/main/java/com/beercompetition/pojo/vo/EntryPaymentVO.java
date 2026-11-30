@@ -13,6 +13,8 @@ public class EntryPaymentVO {
     private Long paymentOrderId;
     private String paymentOrderNo;
     private BigDecimal paymentOrderAmount;
+    private String paymentOrderStatus;
+    private Integer paymentOrderMemberCount;
     private String status;
     private String payMethod;
     private BigDecimal amount;

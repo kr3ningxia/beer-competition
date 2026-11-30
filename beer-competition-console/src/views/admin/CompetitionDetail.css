@@ -2747,6 +2747,21 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
+.entry-canceled-link {
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-decoration: underline;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.entry-canceled-link:hover {
+  color: #ffdc73;
+}
+
 .entries-table .table-head,
 .entries-table .table-row {
   grid-template-columns: minmax(250px, 1.12fr) minmax(150px, 0.66fr) minmax(160px, 0.72fr) minmax(190px, 0.82fr) minmax(150px, 0.64fr) minmax(282px, auto);

@@ -980,6 +980,9 @@
                 <h2>参赛酒款</h2>
               </div>
               <span class="entry-result-count">共 {{ entryPageTotal }} 款</span>
+              <button v-if="competition?.entriesSummary?.canceled" class="entry-canceled-link" type="button" @click="openCanceledEntries">
+                已取消 {{ competition.entriesSummary.canceled }} 款
+              </button>
               <button class="tool-button" type="button" @click="openAdminEntries">
                 打开酒款管理
                 <Right />
@@ -8771,6 +8774,10 @@ async function runConfirmAwards() {
 
 function openAdminEntries() {
   router.push({ path: '/admin/entries', query: { competitionId: competition.value.id } })
+}
+
+function openCanceledEntries() {
+  router.push({ path: '/admin/entries', query: { competitionId: competition.value.id, status: 'CANCELED' } })
 }
 
 function openAdminEntry(entry) {

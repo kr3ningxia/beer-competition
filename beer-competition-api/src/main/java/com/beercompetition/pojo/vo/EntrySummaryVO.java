@@ -41,6 +41,8 @@ public class EntrySummaryVO {
     private LocalDateTime refundProcessedAt;
     private String refundApprovalMode;
     private Boolean canRequestRefund;
+    private Boolean canCancel;
+    private String cancelDisabledReason;
     private Boolean canUpdateInfo;
     private String updateInfoDisabledReason;
     private EntryDeliveryVO delivery;

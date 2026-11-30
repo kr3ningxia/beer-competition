@@ -10,6 +10,7 @@ import com.beercompetition.mapper.CompetitionMapper;
 import com.beercompetition.mapper.EntryDeliveryMapper;
 import com.beercompetition.mapper.EntryPaymentMapper;
 import com.beercompetition.mapper.EntryRefundMapper;
+import com.beercompetition.mapper.PaymentOrderItemMapper;
 import com.beercompetition.mapper.PaymentOrderMapper;
 import com.beercompetition.pojo.enums.CompetitionStatus;
 import com.beercompetition.pojo.enums.EntryDeliveryStatus;
@@ -24,6 +25,7 @@ import com.beercompetition.pojo.po.Brewery;
 import com.beercompetition.pojo.po.Competition;
 import com.beercompetition.pojo.po.CompetitionCategory;
 import com.beercompetition.pojo.po.EntryScanLabel;
+import com.beercompetition.pojo.po.PaymentOrderItem;
 import com.beercompetition.pojo.po.EntryDelivery;
 import com.beercompetition.pojo.po.EntryPayment;
 import com.beercompetition.pojo.po.EntryRefund;
@@ -77,6 +79,8 @@ public class AdminEntryDetailAssembler {
 
     private final PaymentOrderMapper paymentOrderMapper;
 
+    private final PaymentOrderItemMapper paymentOrderItemMapper;
+
     private final EntryDeliveryMapper entryDeliveryMapper;
 
     private final BeerEntryExtraFieldMapper beerEntryExtraFieldMapper;
@@ -102,6 +106,12 @@ public class AdminEntryDetailAssembler {
                 entryEvaluationDataService.loadEntryEvaluationData(entry.getId());
         boolean assigned = evaluationData.assigned();
         BankTransferVO bankTransfer = resolveBankTransfer(payment);
+        EntryPaymentVO paymentVO = toEntryPaymentVO(payment, competition);
+        boolean canCancelOrder = paymentVO != null && paymentVO.getPaymentOrderId() != null
+                && Set.of("UNPAID", "EXPIRED").contains(paymentVO.getPaymentOrderStatus())
+                && EntryStatus.PENDING_PAYMENT.name().equals(entry.getStatus())
+                && paymentVO.getPaymentOrderMemberCount() != null && paymentVO.getPaymentOrderMemberCount() > 1
+                && !EntryPaymentStatus.PENDING_CONFIRM.name().equals(payment.getStatus());
         return AdminEntryDetailVO.builder()
                 .id(entry.getId())
                 .uuid(entry.getUuid())
@@ -121,7 +131,7 @@ public class AdminEntryDetailAssembler {
                 .abv(entry.getAbv())
                 .status(entry.getStatus())
                 .paymentStatus(resolvePaymentStatus(entry, payment))
-                .payment(toEntryPaymentVO(payment, competition))
+                .payment(paymentVO)
                 .bankTransfer(bankTransfer)
                 .refund(toEntryRefundVO(refund))
                 .offlineRefundAccountName(refund == null ? null : refund.getOfflineRefundAccountName())
@@ -144,6 +154,7 @@ public class AdminEntryDetailAssembler {
                 .canMarkStored(EntryStatus.REGISTERED.name().equals(entry.getStatus()) && !isActiveRefund(refund))
                 .canUnmarkStored(canUnmarkStored(entry, competition, refund, evaluationData))
                 .canCancel(canCancelEntry(entry, payment))
+                .canCancelOrder(canCancelOrder)
                 .canApproveRefund(canApproveRefund(refund))
                 .canRejectRefund(canRejectRefund(refund))
                 .canRetryRefund(canRetryRefund(refund, payment))
@@ -259,10 +270,16 @@ public class AdminEntryDetailAssembler {
     private EntryPaymentVO toEntryPaymentVO(EntryPayment payment, Competition competition) {
         PaymentOrder order = payment == null || payment.getPaymentOrderId() == null
                 ? null : paymentOrderMapper.selectById(payment.getPaymentOrderId());
+        Integer orderMemberCount = order == null ? null
+                : Math.toIntExact(paymentOrderItemMapper.selectCount(new LambdaQueryWrapper<PaymentOrderItem>()
+                .eq(PaymentOrderItem::getPaymentOrderId, order.getId())
+                .ne(PaymentOrderItem::getStatus, EntryPaymentStatus.CANCELED.name())));
         return EntryPaymentVO.builder()
                 .paymentOrderId(payment == null ? null : payment.getPaymentOrderId())
                 .paymentOrderNo(order == null ? null : order.getOrderNo())
                 .paymentOrderAmount(order == null ? null : order.getAmount())
+                .paymentOrderStatus(order == null ? null : order.getStatus())
+                .paymentOrderMemberCount(orderMemberCount)
                 .status(payment == null ? EntryPaymentStatus.UNPAID.name() : payment.getStatus())
                 .payMethod(resolvePayMethod(payment == null ? null : payment.getPayMethod()))
                 .amount(payment == null ? competition == null ? null : competition.getEntryFee() : payment.getAmount())

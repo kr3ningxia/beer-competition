@@ -1,10 +1,12 @@
 package com.beercompetition.registration.entry;
 
 import com.beercompetition.common.result.PageResult;
+import com.beercompetition.pojo.dto.AdminEntryBatchDeleteRequest;
 import com.beercompetition.pojo.dto.AdminEntryDeleteRequest;
 import com.beercompetition.pojo.dto.AdminEntryStatusRequest;
 import com.beercompetition.pojo.dto.AdminEntryUpdateRequest;
 import com.beercompetition.pojo.vo.AdminEntryDeleteImpactVO;
+import com.beercompetition.pojo.vo.AdminEntryDeleteResultVO;
 import com.beercompetition.pojo.vo.AdminEntryDetailVO;
 import com.beercompetition.pojo.vo.AdminEntryVO;
 
@@ -23,7 +25,9 @@ public interface AdminEntryService {
 
     AdminEntryDeleteImpactVO getAdminEntryDeleteImpact(Long entryId);
 
-    void administrativelyDeleteEntry(Long entryId, AdminEntryDeleteRequest request);
+    AdminEntryDeleteResultVO administrativelyDeleteEntry(Long entryId, AdminEntryDeleteRequest request);
+
+    AdminEntryDeleteResultVO administrativelyDeleteEntries(AdminEntryBatchDeleteRequest request);
 
     void markStored(Long entryId, AdminEntryStatusRequest request);
 
@@ -34,4 +38,6 @@ public interface AdminEntryService {
     void cancelEntry(Long entryId, AdminEntryStatusRequest request);
 
     void cancelEntry(Long entryId);
+
+    int cancelOrder(Long entryId, AdminEntryStatusRequest request);
 }

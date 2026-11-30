@@ -18,5 +18,7 @@ public interface EntryScanLabelService {
 
     Map<Long, EntryScanLabel> listActiveLabels(Collection<Long> beerEntryIds);
 
+    Map<Long, EntryScanLabel> listLatestLabels(Collection<Long> beerEntryIds);
+
     void disableActiveLabel(Long beerEntryId);
 }

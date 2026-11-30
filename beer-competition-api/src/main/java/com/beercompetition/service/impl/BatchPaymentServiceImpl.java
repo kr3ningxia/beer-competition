@@ -36,6 +36,7 @@ import com.beercompetition.pojo.vo.PaymentOrderStatusVO;
 import com.beercompetition.pojo.vo.WechatJsapiPayVO;
 import com.beercompetition.pojo.vo.WechatNativePayVO;
 import com.beercompetition.service.BatchPaymentService;
+import com.beercompetition.service.EntryScanLabelService;
 import com.beercompetition.service.WechatOAuthService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -75,6 +76,7 @@ public class BatchPaymentServiceImpl implements BatchPaymentService {
     private final OrganizerMapper organizerMapper;
     private final CompetitionAccessService competitionAccessService;
     private final AdminOperationLogMapper adminOperationLogMapper;
+    private final EntryScanLabelService entryScanLabelService;
     private final TransactionTemplate transactionTemplate;
 
     @Override
@@ -275,11 +277,17 @@ public class BatchPaymentServiceImpl implements BatchPaymentService {
                 .targetPublicId(order.getOrderNo())
                 .summary("人工确认整批收款：" + reason.trim()).build());
         for (PaymentOrderItem item : listItems(order.getId())) {
+            if (EntryPaymentStatus.CANCELED.name().equals(item.getStatus())) {
+                continue;
+            }
             EntryPayment payment = entryPaymentMapper.selectById(item.getEntryPaymentId());
+            BeerEntry entry = beerEntryMapper.selectById(item.getBeerEntryId());
+            if (payment == null || entry == null) {
+                continue;
+            }
             payment.setConfirmedByAdminId(adminId);
             payment.setConfirmRemark(reason.trim());
             entryPaymentMapper.updateById(payment);
-            BeerEntry entry = beerEntryMapper.selectById(item.getBeerEntryId());
             adminOperationLogMapper.insert(AdminOperationLog.builder()
                     .adminUserId(adminId).competitionId(batch.getCompetitionId())
                     .action("ENTRY_CONFIRM_PAYMENT").targetType("BEER_ENTRY")
@@ -319,13 +327,19 @@ public class BatchPaymentServiceImpl implements BatchPaymentService {
         for (PaymentOrderItem item : listItems(orderId)) {
             EntryPayment payment = entryPaymentMapper.selectById(item.getEntryPaymentId());
             BeerEntry entry = beerEntryMapper.selectById(item.getBeerEntryId());
-            payment.setStatus(EntryPaymentStatus.CANCELED.name());
-            payment.setConfirmRemark(reason.trim());
-            entryPaymentMapper.updateById(payment);
             item.setStatus(EntryPaymentStatus.CANCELED.name());
             paymentOrderItemMapper.updateById(item);
+            if (payment != null) {
+                payment.setStatus(EntryPaymentStatus.CANCELED.name());
+                payment.setConfirmRemark(reason.trim());
+                entryPaymentMapper.updateById(payment);
+            }
+            if (entry == null) {
+                continue;
+            }
             entry.setStatus(EntryStatus.CANCELED.name());
             beerEntryMapper.updateById(entry);
+            entryScanLabelService.disableActiveLabel(entry.getId());
             adminOperationLogMapper.insert(AdminOperationLog.builder()
                     .adminUserId(adminId).competitionId(batch.getCompetitionId())
                     .action("ENTRY_CANCEL").targetType("BEER_ENTRY")
@@ -488,7 +502,11 @@ public class BatchPaymentServiceImpl implements BatchPaymentService {
         if (items.isEmpty()) {
             throw new BaseException("支付订单没有关联酒款");
         }
+        int updated = 0;
         for (PaymentOrderItem item : items) {
+            if (EntryPaymentStatus.CANCELED.name().equals(item.getStatus())) {
+                continue;
+            }
             EntryPayment payment = entryPaymentMapper.selectById(item.getEntryPaymentId());
             BeerEntry entry = beerEntryMapper.selectById(item.getBeerEntryId());
             if (payment == null || entry == null) {
@@ -511,6 +529,10 @@ public class BatchPaymentServiceImpl implements BatchPaymentService {
             entryPaymentMapper.updateById(payment);
             item.setStatus(paymentStatus);
             paymentOrderItemMapper.updateById(item);
+            updated++;
+        }
+        if (updated == 0) {
+            throw new BaseException("订单没有可支付的酒款");
         }
     }
 
@@ -520,7 +542,12 @@ public class BatchPaymentServiceImpl implements BatchPaymentService {
             throw new BaseException("支付订单没有关联酒款");
         }
         BigDecimal amount = BigDecimal.ZERO;
+        int activeCount = 0;
         for (PaymentOrderItem item : items) {
+            if (EntryPaymentStatus.CANCELED.name().equals(item.getStatus())) {
+                continue;
+            }
+            activeCount++;
             EntryPayment payment = entryPaymentMapper.selectById(item.getEntryPaymentId());
             BeerEntry entry = beerEntryMapper.selectById(item.getBeerEntryId());
             if (payment == null || entry == null
@@ -533,6 +560,9 @@ public class BatchPaymentServiceImpl implements BatchPaymentService {
                 throw new BaseException("订单中存在不处于待支付状态的酒款，请先核对报名");
             }
             amount = amount.add(item.getAmount());
+        }
+        if (activeCount == 0) {
+            throw new BaseException("订单没有可支付的酒款");
         }
         if (amount.compareTo(order.getAmount()) != 0) {
             throw new BaseException("订单与酒款金额不一致，请先核对账单");
@@ -803,9 +833,11 @@ public class BatchPaymentServiceImpl implements BatchPaymentService {
         if (!PaymentOrderStatus.UNPAID.name().equals(order.getStatus())) {
             return order;
         }
-        List<PaymentOrderItem> items = listItems(order.getId());
+        List<PaymentOrderItem> items = listItems(order.getId()).stream()
+                .filter(item -> !EntryPaymentStatus.CANCELED.name().equals(item.getStatus()))
+                .toList();
         if (items.isEmpty()) {
-            throw new BaseException("支付订单没有关联酒款");
+            return order;
         }
         List<EntryPayment> payments = items.stream()
                 .map(item -> entryPaymentMapper.selectById(item.getEntryPaymentId()))

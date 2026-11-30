@@ -44,7 +44,7 @@ class CanceledEntryVisibilityIntegrationTest extends IntegrationTestBase {
         CompetitionDetailVO detail = competitionQueryService.getCompetitionDetail(fixture.competition().getId());
         assertThat(detail.getEntriesSummary().getTotal()).isEqualTo(3);
         assertThat(detail.getEntriesSummary().getRegistered()).isEqualTo(3);
-        assertThat(detail.getEntriesSummary().getCanceled()).isZero();
+        assertThat(detail.getEntriesSummary().getCanceled()).isEqualTo(1);
         assertThat(detail.getEntries())
                 .extracting(entry -> entry.getId())
                 .doesNotContain(canceledEntry.getId());
@@ -56,11 +56,18 @@ class CanceledEntryVisibilityIntegrationTest extends IntegrationTestBase {
                 .extracting(AdminEntryVO::getId)
                 .doesNotContain(canceledEntry.getId());
 
+        var canceledEntries = adminEntryService.listAdminEntries(fixture.competition().getId(), "CANCELED",
+                null, null, null, null, null, null, 1, 30);
+        assertThat(canceledEntries.getTotal()).isEqualTo(1);
+        assertThat(canceledEntries.getRecords())
+                .extracting(AdminEntryVO::getId)
+                .containsExactly(canceledEntry.getId());
+
         CompetitionVO listItem = competitionQueryService.listCompetitions(false).stream()
                 .filter(item -> item.getId().equals(fixture.competition().getId()))
                 .findFirst()
                 .orElseThrow();
         assertThat(listItem.getEntriesSummary().getTotal()).isEqualTo(3);
-        assertThat(listItem.getEntriesSummary().getCanceled()).isZero();
+        assertThat(listItem.getEntriesSummary().getCanceled()).isEqualTo(1);
     }
 }

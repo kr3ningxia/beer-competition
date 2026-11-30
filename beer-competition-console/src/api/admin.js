@@ -187,6 +187,10 @@ export function administrativelyDeleteEntry(entryId, payload) {
   return request.post(`/api/admin/entries/${entryId}/administrative-delete`, payload, { authScope: 'admin' })
 }
 
+export function batchDeleteAdminEntries(payload) {
+  return request.post('/api/admin/entries/batch-delete', payload, { authScope: 'admin' })
+}
+
 export function deleteCompetition(id) {
   return request.delete(`/api/admin/competitions/${id}`, { authScope: 'admin' })
 }
@@ -472,6 +476,10 @@ export function unmarkEntryStored(entryId, payload = {}) {
 
 export function cancelEntry(entryId, payload = {}) {
   return request.post(`/api/admin/entries/${entryId}/cancel`, payload, { authScope: 'admin' })
+}
+
+export function cancelEntryOrder(entryId, payload = {}) {
+  return request.post(`/api/admin/entries/${entryId}/cancel-order`, payload, { authScope: 'admin' })
 }
 
 export function approveEntryRefund(refundId, payload = {}) {

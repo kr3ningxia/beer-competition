@@ -73,7 +73,7 @@ public class CompetitionProgressQueryService {
                 .pendingPayment(toInt(stats.getPendingPaymentCount()))
                 .registered(activeEntries)
                 .stored(toInt(stats.getStoredCount()))
-                .canceled(0)
+                .canceled(toInt(stats.getCanceledCount()))
                 .resultPublished(toInt(stats.getResultPublishedCount()))
                 .build();
     }

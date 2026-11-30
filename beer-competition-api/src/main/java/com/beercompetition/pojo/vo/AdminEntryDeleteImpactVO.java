@@ -3,6 +3,8 @@ package com.beercompetition.pojo.vo;
 import lombok.Builder;
 import lombok.Data;
 
+import java.math.BigDecimal;
+
 @Data
 @Builder
 public class AdminEntryDeleteImpactVO {
@@ -22,4 +24,13 @@ public class AdminEntryDeleteImpactVO {
     private Boolean resultPublished;
     private Boolean highRisk;
     private Boolean refundConfirmationRequired;
+    private Long paymentOrderId;
+    private String paymentOrderNo;
+    private String paymentOrderStatus;
+    private BigDecimal paymentOrderAmount;
+    private Integer orderMemberCount;
+    private Boolean orderAdjustRequired;
+    private BigDecimal remainingPayableAmount;
+    private String blockerCode;
+    private String blockerMessage;
 }

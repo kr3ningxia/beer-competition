@@ -15,6 +15,7 @@ import com.beercompetition.mapper.CompetitionMapper;
 import com.beercompetition.mapper.CompetitionStyleConfigMapper;
 import com.beercompetition.mapper.EntryFieldConfigMapper;
 import com.beercompetition.pojo.dto.AdminEntryStatusRequest;
+import com.beercompetition.pojo.dto.AdminEntryBatchDeleteRequest;
 import com.beercompetition.pojo.dto.AdminEntryDeleteRequest;
 import com.beercompetition.pojo.dto.AdminEntryUpdateRequest;
 import com.beercompetition.pojo.enums.CompetitionStatus;
@@ -28,6 +29,7 @@ import com.beercompetition.pojo.po.CompetitionStyleConfig;
 import com.beercompetition.pojo.po.EntryFieldConfig;
 import com.beercompetition.pojo.vo.AdminEntryDetailVO;
 import com.beercompetition.pojo.vo.AdminEntryDeleteImpactVO;
+import com.beercompetition.pojo.vo.AdminEntryDeleteResultVO;
 import com.beercompetition.pojo.vo.AdminEntryVO;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -429,8 +431,13 @@ public class AdminEntryServiceImpl implements AdminEntryService {
     }
 
     @Override
-    public void administrativelyDeleteEntry(Long entryId, AdminEntryDeleteRequest request) {
-        adminEntryDeletionService.administrativelyDeleteEntry(entryId, request);
+    public AdminEntryDeleteResultVO administrativelyDeleteEntry(Long entryId, AdminEntryDeleteRequest request) {
+        return adminEntryDeletionService.administrativelyDeleteEntry(entryId, request);
+    }
+
+    @Override
+    public AdminEntryDeleteResultVO administrativelyDeleteEntries(AdminEntryBatchDeleteRequest request) {
+        return adminEntryDeletionService.administrativelyDeleteEntries(request);
     }
 
     @Override
@@ -456,5 +463,10 @@ public class AdminEntryServiceImpl implements AdminEntryService {
     @Override
     public void cancelEntry(Long entryId, AdminEntryStatusRequest request) {
         adminEntryStatusService.cancelEntry(entryId, request);
+    }
+
+    @Override
+    public int cancelOrder(Long entryId, AdminEntryStatusRequest request) {
+        return adminEntryStatusService.cancelOrder(entryId, request);
     }
 }

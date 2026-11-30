@@ -162,8 +162,6 @@ class RegistrationBatchIntegrationTest extends IntegrationTestBase {
                 .hasMessageContaining("统一付款订单");
         assertThatThrownBy(() -> entryPaymentAdminService.simulatePayment(entryId))
                 .hasMessageContaining("按整批完成付款");
-        assertThatThrownBy(() -> portalEntryService.cancelPortalEntry(entryId))
-                .hasMessageContaining("不能单独取消报名");
 
         PortalBankTransferSubmitRequest transferRequest = new PortalBankTransferSubmitRequest();
         transferRequest.setEntryId(entryId);
@@ -203,24 +201,53 @@ class RegistrationBatchIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    void adminCancellationCancelsEntireUnpaidBatch() {
+    void adminCancellationOnlyCancelsCurrentEntryInUnpaidBatch() {
         BeerCompetitionTestData.Fixture fixture = openFixture();
         asPortal(fixture.portalA().account().getId());
         var batch = registrationBatchService.submit(fixture.competition().getId(),
                 batchRequest(fixture, "CANCEL-BATCH-1", "取消酒款甲", "取消酒款乙"));
         asAdmin(1L);
         AdminEntryStatusRequest cancellation = new AdminEntryStatusRequest();
-        cancellation.setReason("厂商确认撤回整批报名");
+        cancellation.setReason("厂商确认撤回这一款");
         adminEntryService.cancelEntry(batch.getEntries().get(0).getId(), cancellation);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM payment_order WHERE id = ?", String.class, batch.getPaymentOrderId()))
+                .isEqualTo(PaymentOrderStatus.UNPAID.name());
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT amount FROM payment_order WHERE id = ?", BigDecimal.class, batch.getPaymentOrderId()))
+                .isEqualByComparingTo("100.00");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM beer_entry WHERE registration_batch_id = ? AND status = 'CANCELED'",
+                Integer.class, batch.getId())).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM beer_entry WHERE registration_batch_id = ? AND status = 'PENDING_PAYMENT'",
+                Integer.class, batch.getId())).isEqualTo(1);
+        asPortal(fixture.portalA().account().getId());
+        batchPaymentService.simulatePayment(batch.getPaymentOrderId());
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM beer_entry WHERE registration_batch_id = ? AND status = 'REGISTERED'",
+                Integer.class, batch.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void adminCanCancelWholeUnpaidBatchExplicitly() {
+        BeerCompetitionTestData.Fixture fixture = openFixture();
+        asPortal(fixture.portalA().account().getId());
+        var batch = registrationBatchService.submit(fixture.competition().getId(),
+                batchRequest(fixture, "CANCEL-ORDER-1", "整单取消甲", "整单取消乙"));
+        asAdmin(1L);
+        AdminEntryStatusRequest cancellation = new AdminEntryStatusRequest();
+        cancellation.setReason("厂商确认整批撤回");
+        int canceledCount = adminEntryService.cancelOrder(batch.getEntries().get(0).getId(), cancellation);
+
+        assertThat(canceledCount).isEqualTo(2);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT status FROM payment_order WHERE id = ?", String.class, batch.getPaymentOrderId()))
                 .isEqualTo(PaymentOrderStatus.CANCELED.name());
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM beer_entry WHERE registration_batch_id = ? AND status = 'CANCELED'",
                 Integer.class, batch.getId())).isEqualTo(2);
-        asPortal(fixture.portalA().account().getId());
-        assertThatThrownBy(() -> batchPaymentService.simulatePayment(batch.getPaymentOrderId()))
-                .hasMessageContaining("不能模拟支付");
     }
 
     @Test

@@ -73,6 +73,7 @@
                 <el-dropdown-item command="update" :disabled="!entry.canUpdateInfo">修改报名资料</el-dropdown-item>
                 <el-dropdown-item command="event">赛事详情</el-dropdown-item>
                 <el-dropdown-item v-if="canSubmitCompetitionEntry(entry)" command="submit">再报一款酒</el-dropdown-item>
+                <el-dropdown-item v-if="entry.canCancel" command="cancel">取消报名</el-dropdown-item>
                 <el-dropdown-item command="refund">{{ refundMenuLabel(entry) }}</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -169,6 +170,7 @@
               修改报名资料
             </button>
             <button v-if="selectedEntry.canRequestRefund" type="button" @click="submitRefundRequest(selectedEntry)">申请退款</button>
+            <button v-if="selectedEntry.canCancel" type="button" @click="cancelEntryAction(selectedEntry)">取消报名</button>
             <RouterLink :to="`/portal/events/${selectedEntry.competitionId}`">赛事详情</RouterLink>
             <RouterLink
               v-if="canSubmitCompetitionEntry(selectedEntry)"
@@ -178,6 +180,9 @@
             </RouterLink>
             <RouterLink v-if="isEntryResultPublished(selectedEntry)" :to="entryResultPath(selectedEntry)">查看这款酒的结果</RouterLink>
           </div>
+          <p v-if="!selectedEntry.canCancel && selectedEntry.status === 'PENDING_PAYMENT' && selectedEntry.cancelDisabledReason" class="edit-lock-note">
+            {{ selectedEntry.cancelDisabledReason }}
+          </p>
         </section>
       </div>
     </el-drawer>
@@ -361,7 +366,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchPortalCompetitionDetail,
   fetchPortalCompetitions,
@@ -370,6 +375,7 @@ import {
   requestPortalEntryRefund,
   fetchPortalEntryRefundPreview,
   updatePortalEntry,
+  cancelPortalEntry,
 } from '@/api/portal'
 import { formatAbvValue, formatAbvWithUnit, isValidAbvInput, normalizeAbvInput } from '@/utils/formatters'
 import { canSubmitEntry, entryPayAmount, entryPrimaryAction, entryResultPath, entryStatusMeta, isEntryRefundActive, isEntryRefunded, isEntryResultPublished } from './portalViewModels'
@@ -566,6 +572,42 @@ function handleMoreCommand(command, entry) {
   }
   if (command === 'refund') {
     submitRefundRequest(entry)
+  }
+  if (command === 'cancel') {
+    cancelEntryAction(entry)
+  }
+}
+
+async function cancelEntryAction(entry) {
+  const detail = selectedEntry.value?.id === entry.id ? selectedEntry.value : entry
+  const memberCount = Number(detail?.payment?.paymentOrderMemberCount || 1)
+  const payable = Number(detail?.payment?.paymentOrderAmount || 0)
+  const ownAmount = Number(detail?.payment?.amount || 0)
+  const remaining = Math.max(memberCount - 1, 0)
+  const copy = remaining > 0
+    ? `本次只取消「${entry.name}」这一款。其余 ${remaining} 款仍待支付，整单应付会调整为 ${formatCurrency(Math.max(payable - ownAmount, 0))}，原支付二维码将失效。`
+    : '取消后本次报名将关闭；需要参赛时需重新报名。'
+  try {
+    await ElMessageBox.confirm(copy, '确认取消报名？', {
+      confirmButtonText: '确认取消',
+      cancelButtonText: '再想想',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    const updated = await cancelPortalEntry(entry.id)
+    entries.value = await fetchPortalEntries()
+    if (selectedEntry.value?.id === entry.id) selectedEntry.value = updated
+    const left = Number(updated?.payment?.paymentOrderMemberCount || 0)
+    if (left > 0) {
+      ElMessage.success(`已取消报名；整单剩余 ${left} 款待支付，应付 ${formatCurrency(updated?.payment?.paymentOrderAmount)}`)
+    } else {
+      ElMessage.success('已取消报名，本次报名已关闭')
+    }
+  } catch (error) {
+    ElMessage.warning(error?.message || '取消报名失败')
   }
 }
 
