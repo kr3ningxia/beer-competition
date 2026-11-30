@@ -31,7 +31,12 @@ export function isRegistrationOpen(competition) {
 }
 
 export function canSubmitEntry(competition) {
-  return isRegistrationOpen(competition)
+  if (!isRegistrationOpen(competition)) return false
+  const rawDeadline = competition?.registrationDeadline
+  if (!rawDeadline) return true
+  const deadline = new Date(String(rawDeadline).replace(' ', 'T'))
+  if (Number.isNaN(deadline.getTime())) return true
+  return Date.now() <= deadline.getTime()
 }
 
 export function isCompetitionResultPublished(competition) {
@@ -285,13 +290,23 @@ export function entryTimeline(entry) {
     { label: '结果发布', done: resultPublished, hint: resultPublished ? '结果已发布' : '等待组委会发布结果' },
   ]
   if (entry?.refundStatus) {
-    items.splice(2, 0, {
-      label: isEntryRefunded(entry) ? '退款完成' : '退款申请',
-      done: isEntryRefunded(entry),
-      hint: isEntryRefunded(entry) ? '报名费已退款，报名已取消' : '退款申请已提交，等待退款结果',
-    })
+    const refundStep = entryRefundStep(entry)
+    items.splice(2, 0, refundStep)
   }
   return items
+}
+
+function entryRefundStep(entry) {
+  switch (entry?.refundStatus) {
+    case 'SUCCESS':
+      return { label: '退款完成', done: true, hint: '报名费已退款，报名已取消' }
+    case 'REJECTED':
+      return { label: '退款已驳回', done: false, hint: '组委会未通过退款申请，报名继续有效' }
+    case 'FAILED':
+      return { label: '退款失败', done: false, hint: '退款处理失败，等待组委会处理' }
+    default:
+      return { label: '退款申请', done: false, hint: '退款申请已提交，等待退款结果' }
+  }
 }
 
 export function entrySummaryForCompetition(competitionId, entries) {

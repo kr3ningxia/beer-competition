@@ -2,7 +2,7 @@
   <div class="batch-payment-page">
     <header class="payment-heading brewer-card">
       <div>
-        <h1>{{ paid ? '报名已完成' : refunded ? '订单已退款' : bankPending ? '等待到账确认' : '完成统一付款' }}</h1>
+        <h1>{{ paid ? '报名已完成' : canceled ? '报名已取消' : refunded ? '订单已退款' : bankPending ? '等待到账确认' : '完成统一付款' }}</h1>
         <p v-if="batch">
           {{ batch.competitionName }}
           <span v-if="paymentContactText" class="payment-contact">· 付款咨询 {{ paymentContactText }}</span>
@@ -71,6 +71,16 @@
                   <img :src="organizerQrUrl" width="220" height="220" alt="赛事收款码" />
                 </div>
                 <span class="qr-caption">如尚未完成付款，请扫码支付</span>
+              </div>
+            </div>
+          </template>
+          <template v-else-if="canceled">
+            <div class="pending-panel">
+              <el-icon><Clock /></el-icon>
+              <div>
+                <span>订单状态已更新</span>
+                <h2>本批报名已取消</h2>
+                <p>如需继续参赛，请返回赛事页面重新报名</p>
               </div>
             </div>
           </template>
@@ -283,6 +293,7 @@ const currencyFormatter = new Intl.NumberFormat('zh-CN', { style: 'currency', cu
 
 const orderStatus = computed(() => paymentStatus.value?.status || batch.value?.paymentStatus || '')
 const paid = computed(() => orderStatus.value === 'PAID')
+const canceled = computed(() => orderStatus.value === 'CANCELED')
 const refunded = computed(() => ['PARTIALLY_REFUNDED', 'REFUNDED'].includes(orderStatus.value))
 const bankPending = computed(() => orderStatus.value === 'PENDING_CONFIRM')
 const organizerQrPending = computed(() => bankPending.value && paymentStatus.value?.payMethod === 'WECHAT_QR')

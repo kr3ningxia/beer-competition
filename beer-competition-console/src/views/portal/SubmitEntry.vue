@@ -286,7 +286,7 @@ import { ArrowRight, CircleCheck, Delete, Plus, WarningFilled } from '@element-p
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchPortalCompetitionCollection, fetchPortalCompetitionDetail, quotePortalEntryBatch, submitPortalEntryBatch } from '@/api/portal'
 import { isValidAbvInput, normalizeAbvInput } from '@/utils/formatters'
-import { nextTierHint, tierRateAt } from './portalViewModels'
+import { canSubmitEntry, nextTierHint, tierRateAt } from './portalViewModels'
 
 const MAX_BATCH_ENTRIES = 20
 const route = useRoute()
@@ -417,6 +417,11 @@ onMounted(async () => {
     ])
     competition.value = competitionDetail
     collectionConfig.value = competitionCollection
+    if (!canSubmitEntry(competitionDetail)) {
+      ElMessage.warning('报名已截止，无法继续提交')
+      await router.replace(`/portal/events/${competitionId}`)
+      return
+    }
     restoreDraft()
     ensureAvailablePayMode()
     if (!entries.value.length) entries.value = [createEmptyEntry()]

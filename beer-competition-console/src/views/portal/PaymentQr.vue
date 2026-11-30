@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="payment-page">
     <section class="page-head brewer-card">
       <div class="page-title">
@@ -644,7 +644,7 @@ import {
 import { JUDGE_H5_BASE_URL, WECHAT_PAY_APP_ID } from '@/config'
 import { formatAbvWithUnit, isValidAbvInput, normalizeAbvInput } from '@/utils/formatters'
 import { buildWechatOauthUrl, currentUrlWithoutWechatCode, invokeWechatPay, isWechatBrowser } from '@/utils/wechatPay'
-import { entryPayAmount, isEntryRefundActive, isEntryRefunded } from './portalViewModels'
+import { entryPayAmount, formatMoney, isEntryRefundActive, isEntryRefunded } from './portalViewModels'
 
 const route = useRoute()
 const router = useRouter()
@@ -769,6 +769,7 @@ const showBankPendingPanel = computed(() => showBankPending.value && !editingBan
 const canCancelSelectedEntry = computed(() => {
   const entry = selectedEntry.value
   if (!entry) return false
+  if (entry.canCancel !== undefined && entry.canCancel !== null) return Boolean(entry.canCancel)
   return entry.status === 'PENDING_PAYMENT' && entry.paymentStatus === 'UNPAID'
 })
 const nowTs = ref(Date.now())
@@ -1352,19 +1353,29 @@ async function saveEntryEdit() {
 
 async function cancelSelectedEntry() {
   if (!canCancelSelectedEntry.value) return
+  const entry = selectedEntry.value
+  const memberCount = Number(entry?.payment?.paymentOrderMemberCount || 1)
+  const payable = Number(entry?.payment?.paymentOrderAmount || 0)
+  const ownAmount = Number(entry?.payment?.amount || 0)
+  const remaining = Math.max(memberCount - 1, 0)
+  const copy = remaining > 0
+    ? `本次只取消「${entry.name}」这一款，其余 ${remaining} 款仍待支付，整单应付会调整为 ${formatMoney(Math.max(payable - ownAmount, 0))}，原支付二维码将失效。`
+    : '取消后本次报名将关闭；需要参赛时需重新提交报名。'
   try {
-    await ElMessageBox.confirm(
-      '取消后，这款酒不会继续参赛；如需参赛，需要重新提交报名',
-      '取消报名',
-      {
-        confirmButtonText: '确认取消',
-        cancelButtonText: '暂不取消',
-        type: 'warning',
-      },
-    )
-    selectedEntry.value = await cancelPortalEntry(selectedEntry.value.id)
-    ElMessage.success('报名已取消')
-    await refreshEntries(selectedEntry.value.id)
+    await ElMessageBox.confirm(copy, '取消报名', {
+      confirmButtonText: '确认取消',
+      cancelButtonText: '暂不取消',
+      type: 'warning',
+    })
+    const updated = await cancelPortalEntry(entry.id)
+    selectedEntry.value = updated
+    const left = Number(updated?.payment?.paymentOrderMemberCount || 0)
+    if (left > 0) {
+      ElMessage.success(`已取消报名；整单剩余 ${left} 款待支付，应付 ${formatMoney(updated?.payment?.paymentOrderAmount)}`)
+    } else {
+      ElMessage.success('已取消报名，本次报名已关闭')
+    }
+    await refreshEntries(updated.id)
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
     ElMessage.warning(error?.message || '取消报名失败')
