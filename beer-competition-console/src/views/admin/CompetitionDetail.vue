@@ -3817,6 +3817,18 @@ const roundUnassignedCount = computed(() => {
   const assigned = new Set(currentRoundTables.value.flatMap((table) => table.entryUuids))
   return currentPoolEntries.value.filter((entry) => !assigned.has(entry.uuid)).length
 })
+const championOmittedEntries = computed(() => {
+  const round = currentRound.value
+  if (!round || !isTerminalRound(round)) return []
+  const assigned = new Set(round.tables.flatMap((table) => table.entryUuids || []))
+  return (round.sourceEntryUuids || [])
+    .filter((uuid) => !assigned.has(uuid))
+    .map((uuid) => roundEntryPool.value.find((entry) => entry.uuid === uuid))
+    .filter(Boolean)
+})
+const championOmittedText = computed(() => championOmittedEntries.value
+  .map((entry) => [entry.categoryName, entry.name || entry.uuid].filter(Boolean).join(' · '))
+  .join('、'))
 const entryLookup = computed(() => {
   const entries = [...roundEntryPool.value, ...(competition.value?.entries || [])]
   return new Map(entries.map((entry) => [entry.uuid, entry]))
@@ -4010,9 +4022,15 @@ const currentRoundTargetModeOptions = computed(() => {
   ]
 })
 const currentRoundPublishTarget = computed(() => (currentRound.value?.type === 'RANKING' ? '桌长和参与评审' : '评审'))
-const roundPublishConfirmCopy = computed(() => (roundUnassignedCount.value > 0
-  ? `还有 ${roundUnassignedCount.value} 款已入库酒款未分桌，本次发布将不包含这些酒款。请确认当前桌次、人员和酒款安排无误`
-  : `发布后，${currentRoundPublishTarget.value}会在对应端看到本轮任务，请确认桌次、人员和酒款安排无误`))
+const roundPublishConfirmCopy = computed(() => {
+  if (championOmittedEntries.value.length) {
+    return `本次决赛轮有 ${championOmittedEntries.value.length} 款组别冠军未纳入：${championOmittedText.value}。发布后这些酒款不参与总冠军评选，请确认。`
+  }
+  if (roundUnassignedCount.value > 0) {
+    return `还有 ${roundUnassignedCount.value} 款已入库酒款未分桌，本次发布将不包含这些酒款。请确认当前桌次、人员和酒款安排无误`
+  }
+  return `发布后，${currentRoundPublishTarget.value}会在对应端看到本轮任务，请确认桌次、人员和酒款安排无误`
+})
 const roundLockConfirmTitle = computed(() => {
   const round = roundLockTargetRound.value
   if (!round) return '确认锁定当前轮次？'
@@ -4052,6 +4070,9 @@ const roundReadinessDetail = computed(() => {
   if (roundValidationIssues.value.length) return roundValidationIssues.value[0]
   if (currentRound.value.status === 'DRAFT' && currentRound.value.isPreparationDraft) return roundPublishDisabledReason.value || '点击发布后会保存当前分桌，并发布给评审端'
   if (currentRound.value.status === 'DRAFT' && roundPublishDisabledReason.value) return roundPublishDisabledReason.value
+  if (currentRound.value.status === 'DRAFT' && championOmittedEntries.value.length) {
+    return `发布后，${championOmittedText.value}不参与总冠军评选`
+  }
   if (currentRound.value.status === 'DRAFT') return currentRound.value.type === 'SCORE'
     ? '发布后，评审开始评分，桌长可查看本桌酒款并汇总结果'
     : '发布后，桌长提交排序，参与评审查看本桌候选酒款'
@@ -5718,10 +5739,13 @@ function buildOverviewActionItems() {
     issues.push(...roundValidationIssues.value.slice(0, 3).map((text, index) => ({ key: `round-${index}`, level: 'warning', text, targetTab: 'rounds' })))
   }
   if (roundUnassignedCount.value > 0) {
+    const terminal = isTerminalRound(currentRound.value)
     issues.push({
       key: 'round-unassigned',
       level: 'warning',
-      text: `还有 ${roundUnassignedCount.value} 款已入库酒款未分桌，发布本轮时不会包含这些酒款`,
+      text: terminal
+        ? `决赛轮有 ${championOmittedEntries.value.length} 款组别冠军未纳入：${championOmittedText.value}。发布后这些酒款不参与总冠军评选`
+        : `还有 ${roundUnassignedCount.value} 款已入库酒款未分桌，发布本轮时不会包含这些酒款`,
       targetTab: 'rounds',
     })
   }
@@ -6289,7 +6313,7 @@ function buildChampionTargetOption() {
   return {
     value: 'CHAMPION',
     label: '决赛轮',
-    description: '从各组最高奖项中选出 1 款全场总冠军',
+    description: '从进入决赛轮的各组金奖中选出 1 款全场总冠军',
     fixedTargetCount: 1,
     fixedTableCount: 1,
   }
@@ -6903,8 +6927,10 @@ function buildRoundValidationIssues(round) {
   if (tableNames.some((name) => !name)) issues.push('评审桌名称不能为空')
   if (duplicateTableNames.length) issues.push(`轮次桌名称不能重复：${duplicateTableNames[0]}`)
   const assigned = round.tables.flatMap((table) => table.entryUuids)
+  const championRound = round.tables.some((table) => table.targetMode === 'CHAMPION')
   if (!assigned.length) issues.push(`${round.name}尚未分配酒款`)
-  if (assigned.length && round.type === 'RANKING' && round.sourceReady) {
+  // 决赛轮允许少放组别冠军，未分桌的冠军视为不参与总冠军评选；其他排序轮仍要求候选全部分桌。
+  if (assigned.length && round.type === 'RANKING' && round.sourceReady && !championRound) {
     const assignedSet = new Set(assigned)
     const unassignedCount = (round.sourceEntryUuids || []).filter((uuid) => !assignedSet.has(uuid)).length
     if (unassignedCount) issues.push(`还有 ${unassignedCount} 款晋级酒款未分桌`)
@@ -8314,6 +8340,17 @@ function awardEntryOptions(award) {
       .map((item) => item.beerEntryId)
       .filter(Boolean)
     const highestAwardEntries = roundEntryPool.value.filter((entry) => highestAwardEntryIds.includes(entry.id))
+    const finalRound = rounds.value.find((round) => isTerminalRound(round))
+    const finalistIds = finalRound
+      ? new Set(finalRound.tables
+          .flatMap((table) => table.entryUuids || [])
+          .map((uuid) => roundEntryPool.value.find((entry) => entry.uuid === uuid)?.id)
+          .filter(Boolean))
+      : null
+    // 总冠军只能从实际进入决赛轮的金奖中选择，未纳入决赛轮的组别不再出现在下拉列表。
+    if (finalistIds) {
+      return highestAwardEntries.filter((entry) => finalistIds.has(entry.id))
+    }
     return highestAwardEntries.length ? highestAwardEntries : roundEntryPool.value.filter((entry) => entry.advanced)
   }
   return roundEntryPool.value.filter((entry) => !award.categoryId || entry.categoryId === award.categoryId)

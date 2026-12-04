@@ -23,6 +23,7 @@ import com.beercompetition.pojo.vo.RankingConfirmationVO;
 import com.beercompetition.mapper.CompetitionRoundMapper;
 import com.beercompetition.pojo.enums.RoundType;
 import com.beercompetition.pojo.po.BeerEntry;
+import com.beercompetition.pojo.po.CompetitionCategory;
 import com.beercompetition.pojo.po.CompetitionRound;
 import com.beercompetition.service.impl.round.RoundQuerySupport;
 import com.beercompetition.service.impl.round.RoundValidationPolicy;
@@ -133,6 +134,59 @@ class RankingAndAwardGuardrailIntegrationTest extends IntegrationTestBase {
                 .isInstanceOf(BaseException.class)
                 .hasMessageContaining("晋级酒款");
         roundValidationPolicy.validateEntrySource(championRound, List.of(fixture.entryA1()));
+    }
+
+    @Test
+    void championRoundCanPublishWithoutEveryChampionCandidate() {
+        BeerCompetitionTestData.Fixture fixture = testData.createFixture(testRun);
+        CompetitionCategory kombuchaCategory = testData.createCategory(
+                fixture.competition().getId(), testRun + "-康普茶组");
+        BeerEntry kombuchaGold = testData.createEntry(testRun, fixture.competition().getId(),
+                fixture.portalB().brewery().getId(), kombuchaCategory.getId(),
+                testRun + "-康普茶金奖", EntryStatus.STORED, true);
+        BeerCompetitionTestData.RankingRound medalRound = testData.createRankingRound(
+                fixture, List.of(fixture.entryA1(), kombuchaGold),
+                RoundTargetMode.MEDALS, 3, RoundStatus.LOCKED, 1);
+        insertCategoryResult(fixture, medalRound, fixture.entryA1(), fixture.category().getId(), 1);
+        insertCategoryResult(fixture, medalRound, kombuchaGold, kombuchaCategory.getId(), 1);
+        jdbcTemplate.update("UPDATE competition SET status = ? WHERE id = ?",
+                CompetitionStatus.JUDGING.name(), fixture.competition().getId());
+
+        CompetitionRound championRound = insertRankingRound(fixture, medalRound.round().getId());
+        RoundTable championTable = insertRoundTable(fixture, championRound.getId(),
+                RoundTargetMode.CHAMPION, 1, "决赛桌");
+        insertRoundTableEntry(fixture, championRound, championTable, fixture.entryA1());
+
+        asAdmin(1L);
+        roundLifecycleService.publishRound(fixture.competition().getId(), championRound.getId());
+
+        // 康普茶组金奖未放入决赛桌，决赛轮仍可发布；该组金奖结果仍保留在奖牌轮。
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM competition_round WHERE id = ?", String.class, championRound.getId()))
+                .isEqualTo(RoundStatus.IN_PROGRESS.name());
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM round_result WHERE round_id = ? AND beer_entry_id = ?",
+                Integer.class, medalRound.round().getId(), kombuchaGold.getId()))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void nonChampionRankingRoundStillRequiresEveryCandidateAssigned() {
+        BeerCompetitionTestData.Fixture fixture = testData.createFixture(testRun);
+        BeerCompetitionTestData.RankingRound medalRound = testData.createRankingRound(
+                fixture, List.of(fixture.entryA1(), fixture.entryA2()),
+                RoundTargetMode.MEDALS, 3, RoundStatus.LOCKED, 1);
+        insertStandaloneResult(fixture, medalRound, fixture.entryA1(), 1, "金奖");
+        insertStandaloneResult(fixture, medalRound, fixture.entryA2(), 2, "银奖");
+        CompetitionRound topNRound = insertRankingRound(fixture, medalRound.round().getId());
+        RoundTable topNTable = insertRoundTable(fixture, topNRound.getId(),
+                RoundTargetMode.TOP_N, 1, "排序桌");
+        insertRoundTableEntry(fixture, topNRound, topNTable, fixture.entryA1());
+
+        // 只有决赛轮允许少放候选；普通排序轮仍要求候选全部分桌。
+        assertThatThrownBy(() -> roundValidationPolicy.validateRoundReady(fixture.competition(), topNRound))
+                .isInstanceOf(BaseException.class)
+                .hasMessageContaining("未分桌");
     }
 
     @Test
@@ -439,6 +493,14 @@ class RankingAndAwardGuardrailIntegrationTest extends IntegrationTestBase {
                 .slotLabel(slotLabel)
                 .categoryId(categoryId)
                 .build();
+    }
+
+    private void insertRoundTableEntry(BeerCompetitionTestData.Fixture fixture,
+                                       CompetitionRound round, RoundTable table, BeerEntry entry) {
+        jdbcTemplate.update("""
+                INSERT INTO round_table_entry (competition_id, round_id, round_table_id, beer_entry_id, status, sort_order)
+                VALUES (?, ?, ?, ?, 'ASSIGNED', 0)
+                """, fixture.competition().getId(), round.getId(), table.getId(), entry.getId());
     }
 
     private void insertStandaloneResult(BeerCompetitionTestData.Fixture fixture,

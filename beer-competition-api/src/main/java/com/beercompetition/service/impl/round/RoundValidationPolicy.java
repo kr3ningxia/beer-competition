@@ -448,7 +448,7 @@ public class RoundValidationPolicy {
         if (candidates.isEmpty()) {
             throw new BaseException("上一轮没有可发布的候选酒款");
         }
-        // 发布后续轮前要求分桌酒款与上一轮候选池完全一致，避免旧草稿漏掉新增晋级结果。
+        // 发布后续轮前先校验分桌酒款都来自候选池，避免旧草稿残留已失效的晋级结果。
         Set<Long> candidateEntryIds = candidates.stream()
                 .map(RoundResult::getBeerEntryId)
                 .collect(Collectors.toSet());
@@ -457,12 +457,19 @@ public class RoundValidationPolicy {
                 .stream()
                 .map(RoundTableEntry::getBeerEntryId)
                 .collect(Collectors.toSet());
+        // 分桌里不能出现已经不在候选池的酒款，这一点所有轮次都必须保留。
+        if (!candidateEntryIds.containsAll(assignedEntryIds)) {
+            throw new BaseException("分桌中存在已不在晋级名单的酒款，请重新载入后核对分桌");
+        }
+        // 决赛轮允许少放组别冠军：未分桌的冠军视为不参与总冠军评选，仍保留组别奖项。
+        boolean championRound = tables.stream()
+                .allMatch(table -> RoundTargetMode.CHAMPION.name().equals(table.getTargetMode()));
+        if (championRound) {
+            return;
+        }
         long unassignedCount = candidateEntryIds.stream().filter(id -> !assignedEntryIds.contains(id)).count();
         if (unassignedCount > 0) {
             throw new BaseException("还有 " + unassignedCount + " 款晋级酒款未分桌，请先完成分桌再发布");
-        }
-        if (!assignedEntryIds.equals(candidateEntryIds)) {
-            throw new BaseException("分桌中存在已不在晋级名单的酒款，请重新载入后核对分桌");
         }
     }
 

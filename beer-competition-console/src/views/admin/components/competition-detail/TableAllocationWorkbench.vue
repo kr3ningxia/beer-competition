@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <section
     :class="['allocation-workbench', { 'overview-workbench': allocationMode === 'overview', saving }]"
     :aria-busy="saving"
@@ -1079,7 +1079,7 @@ const roundTargetOptions = computed(() => {
       {
         value: 'CHAMPION',
         label: '决赛轮',
-        hint: '从各组最高奖项中选出 1 款全场总冠军',
+        hint: '从进入决赛轮的各组金奖中选出 1 款全场总冠军',
       },
     ]
   }
