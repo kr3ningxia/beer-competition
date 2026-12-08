@@ -249,6 +249,13 @@
   </main>
 </template>
 
+<script>
+import { reactive } from 'vue'
+
+const defaultEntryListPreferences = { filter: 'all', sort: 'default' }
+const entryListPreferencesByTable = reactive(new Map())
+</script>
+
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -266,8 +273,18 @@ const currentRoundTable = ref(null)
 const rankingSlots = ref([])
 const scoreConfirmation = ref(null)
 const rankingConfirmation = ref(null)
-const scoreFilter = ref('all')
-const scoreSort = ref('default')
+const entryListKey = computed(() => `${me.value?.id}:${current.value?.roundTableId}`)
+const entryListPreferences = computed(() => (
+  entryListPreferencesByTable.get(entryListKey.value) ?? defaultEntryListPreferences
+))
+const scoreFilter = computed({
+  get: () => entryListPreferences.value.filter,
+  set: (filter) => entryListPreferencesByTable.set(entryListKey.value, { ...entryListPreferences.value, filter }),
+})
+const scoreSort = computed({
+  get: () => entryListPreferences.value.sort,
+  set: (sort) => entryListPreferencesByTable.set(entryListKey.value, { ...entryListPreferences.value, sort }),
+})
 const myScoreByEntry = ref(new Map())
 const scannerOpen = ref(false)
 const manualCode = ref('')
