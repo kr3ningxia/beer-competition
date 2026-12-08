@@ -15,6 +15,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -24,6 +27,81 @@ class RoundEntryAdjustmentIntegrationTest extends IntegrationTestBase {
     @Autowired private BeerCompetitionTestData testData;
     @Autowired private RoundEntryAdjustmentService roundEntryAdjustmentService;
     @Autowired private ScoreService scoreService;
+
+    @Test
+    void mixedTableSerializesLastGroupSlotAndRejectsAdvanceInZeroQuotaGroup() throws Exception {
+        BeerCompetitionTestData.Fixture fixture = testData.createFixture(testRun);
+        Long competitionId = fixture.competition().getId();
+        Long categoryB = testData.createCategory(competitionId, testRun + "-第二组").getId();
+        BeerEntry entryB = testData.createEntry(testRun, competitionId, fixture.portalB().brewery().getId(),
+                categoryB, testRun + "-第二组酒款", EntryStatus.STORED, true);
+        BeerCompetitionTestData.ScoreRound round = testData.createPublishedScoreRound(
+                fixture, List.of(fixture.entryA1(), fixture.entryA2(), entryB), 1);
+        jdbcTemplate.update("""
+                INSERT INTO round_table_advance_target (round_table_id, category_id, target_count)
+                VALUES (?, ?, 1), (?, ?, 0)
+                """, round.table().getId(), fixture.category().getId(), round.table().getId(), categoryB);
+        for (BeerEntry item : List.of(fixture.entryA1(), fixture.entryA2(), entryB)) {
+            asJudge(fixture.professional().getId());
+            scoreService.createScore(professionalScoreRequest(item.getUuid(), 18, 27));
+            asJudge(fixture.cross().getId());
+            scoreService.createScore(crossScoreRequest(item.getUuid(), 44));
+            asJudge(fixture.captain().getId());
+            scoreService.createScore(professionalScoreRequest(item.getUuid(), 17, 28));
+        }
+
+        assertThatThrownBy(() -> scoreService.finalizeTableScore(entryB.getUuid(), finalizeRequest(46)))
+                .isInstanceOf(BaseException.class).hasMessageContaining("不能超过 0 款");
+        assertThat(finalScoreCount(entryB.getId())).isZero();
+        TableScoreFinalizeRequest feedback = finalizeRequest(46);
+        feedback.setAdvanced(false);
+        scoreService.finalizeTableScore(entryB.getUuid(), feedback);
+        assertThat(entryStatus(round.round().getId(), entryB.getId())).isEqualTo("ELIMINATED");
+
+        var start = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> advanceAfter(start, fixture, fixture.entryA1()));
+            var second = executor.submit(() -> advanceAfter(start, fixture, fixture.entryA2()));
+            start.countDown();
+            assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("晋级成功", fixture.category().getName() + "的晋级数量不能超过 1 款");
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThat(advanceResultCount(round.round().getId(), fixture.entryA1().getId())
+                + advanceResultCount(round.round().getId(), fixture.entryA2().getId())).isEqualTo(1);
+
+        Long roundId = round.round().getId();
+        Long tableId = round.table().getId();
+        boolean firstAdvanced = advanceResultCount(roundId, fixture.entryA1().getId()) == 1;
+        BeerEntry removed = firstAdvanced ? fixture.entryA1() : fixture.entryA2();
+        BeerEntry replacement = firstAdvanced ? fixture.entryA2() : fixture.entryA1();
+        asAdmin(1L);
+        roundEntryAdjustmentService.removeEntryFromRoundTable(competitionId, roundId, tableId, removed.getUuid(), null);
+        asJudge(fixture.captain().getId());
+        scoreService.finalizeTableScore(replacement.getUuid(), finalizeRequest(46));
+        asAdmin(1L);
+        assertThatThrownBy(() -> roundEntryAdjustmentService.addEntryToRoundTable(
+                competitionId, roundId, tableId, removed.getUuid(), null))
+                .isInstanceOf(BaseException.class).hasMessageContaining("不能超过 1 款");
+        assertThat(roundEntryCount(roundId, removed.getId())).isZero();
+        assertThat(advanceResultCount(roundId, replacement.getId())).isEqualTo(1);
+    }
+
+    private String advanceAfter(CountDownLatch start, BeerCompetitionTestData.Fixture fixture, BeerEntry entry)
+            throws InterruptedException {
+        asJudge(fixture.captain().getId());
+        try {
+            start.await();
+            scoreService.finalizeTableScore(entry.getUuid(), finalizeRequest(46));
+            return "晋级成功";
+        } catch (BaseException exception) {
+            return exception.getMessage();
+        } finally {
+            clearUser();
+        }
+    }
 
     @Test
     void removingEntryKeepsScoresAndRestoresOnReAdd() {

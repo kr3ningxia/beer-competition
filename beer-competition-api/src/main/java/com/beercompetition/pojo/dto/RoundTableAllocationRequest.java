@@ -1,6 +1,5 @@
 package com.beercompetition.pojo.dto;
 
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.Valid;
@@ -22,8 +21,9 @@ public class RoundTableAllocationRequest {
     private String categoryMode;
 
     @NotNull(message = "目标数量不能为空")
-    @Min(value = 1, message = "目标数量必须大于 0")
     private Integer targetCount;
+    @Valid
+    private List<CategoryAdvanceTarget> categoryAdvanceTargets;
 
     private String targetMode;
 

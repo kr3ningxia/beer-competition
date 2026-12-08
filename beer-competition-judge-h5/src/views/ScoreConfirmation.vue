@@ -21,13 +21,13 @@
       <div class="split">
         <div>
           <h2 class="section-title compact">本桌最终结果</h2>
-          <p class="confirmation-hint">{{ stateText }}</p>
         </div>
         <span :class="['pill', 'confirmation-state-pill', mineConfirmed ? 'status-ok' : 'status-warn']">{{ mineConfirmed ? '已确认' : '待确认' }}</span>
       </div>
 
+      <ScoreCategoryTabs :categories="groups" :active-key="activeCategoryKey" @select="selectCategory" />
       <div class="confirmation-list">
-        <article v-for="entry in entries" :key="entry.beerEntryId" :class="['confirmation-entry', { advanced: !isFeedbackOnlyCompetition && entry.advanced }]">
+        <article v-for="entry in visibleEntries" :key="entry.beerEntryId" :class="['confirmation-entry', { advanced: !isFeedbackOnlyCompetition && entry.advanced }]">
           <div class="entry-main">
             <strong>{{ displayShortCode(entry) }}</strong>
             <span>{{ entry.categoryName || '-' }} · {{ entry.style || '-' }}</span>
@@ -56,6 +56,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { confirmScoreRoundTable, fetchMe, fetchScoreConfirmation } from '@/api/judge'
 import JudgeBottomNav from '@/components/JudgeBottomNav.vue'
+import ScoreCategoryTabs from '@/components/ScoreCategoryTabs.vue'
+import { useScoreRoundCategories } from '@/utils/scoreRoundCategories'
 
 const route = useRoute()
 const me = ref(null)
@@ -63,7 +65,12 @@ const confirmation = ref(null)
 const submitting = ref(false)
 const message = ref('')
 
-const entries = computed(() => confirmation.value?.entries || [])
+const { groups, activeCategoryKey, visibleEntries, selectCategory } = useScoreRoundCategories({
+  judgeId: () => me.value?.id,
+  tableId: () => route.params.roundTableId,
+  categories: () => confirmation.value?.scoreCategories,
+  entries: () => confirmation.value?.entries,
+})
 const confirmedCount = computed(() => Number(confirmation.value?.confirmedCount || 0))
 const requiredCount = computed(() => Number(confirmation.value?.requiredCount || 0))
 const mineConfirmed = computed(() => Boolean(confirmation.value?.mineConfirmed))
@@ -71,14 +78,6 @@ const readyForConfirmation = computed(() => Boolean(confirmation.value?.readyFor
 const tableSubmitted = computed(() => ['SUBMITTED', 'LOCKED'].includes(confirmation.value?.status))
 const isFeedbackOnlyCompetition = computed(() => confirmation.value?.competitionType === 'FEEDBACK_ONLY')
 const canConfirm = computed(() => readyForConfirmation.value && !mineConfirmed.value && !tableSubmitted.value && !submitting.value)
-const stateText = computed(() => {
-  if (tableSubmitted.value) return '本桌结果已提交，等待主办方确认轮次。'
-  if (!readyForConfirmation.value) return '桌长最终意见还未完成，请稍后再核对。'
-  if (mineConfirmed.value) return '你已确认本桌结果，等待同桌确认完成。'
-  return isFeedbackOnlyCompetition.value
-    ? '请核对共识分和综合评语。'
-    : '请核对共识分、综合评语和晋级结果。'
-})
 const confirmButtonText = computed(() => {
   if (submitting.value) return '确认中...'
   if (tableSubmitted.value) return '本桌结果已提交'
@@ -196,14 +195,6 @@ onMounted(async () => {
 
 .compact {
   margin-bottom: 0;
-}
-
-.confirmation-hint {
-  margin: 6px 0 0;
-  color: #667085;
-  font-size: 13px;
-  line-height: 1.45;
-  font-weight: 700;
 }
 
 .confirmation-state-pill {

@@ -649,7 +649,17 @@
                 </option>
               </select>
             </label>
-            <label v-if="!isFeedbackOnlyScoreRound" class="inline-target compact-target" @click.stop>
+            <button
+              v-if="showGroupAdvanceTargets(table)"
+              class="inline-target compact-target"
+              type="button"
+              :aria-expanded="expandedAdvanceTableName === table.name"
+              @click.stop="expandedAdvanceTableName = expandedAdvanceTableName === table.name ? null : table.name"
+            >
+              <span>晋级数量</span>
+              <strong>{{ table.categoryAdvanceTargets?.length ? table.targetCount : '—' }}</strong>
+            </button>
+            <label v-else-if="!isFeedbackOnlyScoreRound" class="inline-target compact-target" @click.stop>
               <span class="target-label">
                 <span>{{ getTargetCountLabel(table) }}</span>
                 <select
@@ -666,11 +676,31 @@
                 </select>
               </span>
               <input
-                :value="table.targetCount"
+                :value="table.targetCount || ''"
+                aria-label="晋级数量"
                 min="1"
                 type="number"
-                :disabled="isTargetCountFixed(table)"
+                :disabled="currentRound?.status !== 'DRAFT' || isTargetCountFixed(table)"
                 @input="$emit('updateTableTarget', table.id, Number($event.target.value || 1))"
+              />
+            </label>
+          </div>
+          <div v-if="showGroupAdvanceTargets(table) && expandedAdvanceTableName === table.name" class="category-targets" @click.stop>
+            <small v-if="!table.categoryAdvanceTargets?.length && table.targetCount > 0">原名额 {{ table.targetCount }} 款</small>
+            <label v-for="group in getScoreTableGroups(table)" :key="group.categoryId ?? 'unassigned'" class="category-target-row">
+              <span>{{ group.categoryName }}</span>
+              <small>{{ group.entryCount }} 款</small>
+              <input
+                v-if="group.categoryId != null"
+                type="number"
+                min="0"
+                step="1"
+                :max="group.entryCount"
+                :value="group.targetCount ?? ''"
+                :aria-label="group.categoryName + '晋级数量'"
+                :aria-invalid="currentRound?.status === 'DRAFT' && (group.targetCount == null || group.targetCount > group.entryCount)"
+                :disabled="currentRound?.status !== 'DRAFT'"
+                @change="$emit('updateCategoryTarget', table.id, group.categoryId, $event.target.value)"
               />
             </label>
           </div>
@@ -957,6 +987,7 @@ const props = defineProps({
   isJudgeActive: { type: Function, required: true },
   getRoundEntryAssignment: { type: Function, required: true },
   getRoundTableIssues: { type: Function, required: true },
+  getScoreTableGroups: { type: Function, required: true },
   getRoundTableAdvisories: { type: Function, default: () => [] },
   getBaseTableAdvisories: { type: Function, default: () => [] },
   disabledJudgePool: { type: Array, default: () => [] },
@@ -996,6 +1027,7 @@ const emit = defineEmits([
   'updateRoundTableName',
   'updateTableScope',
   'updateTableTarget',
+  'updateCategoryTarget',
   'setRoundCaptain',
   'updateRoundTargetMode',
   'addRoundTable',
@@ -1027,6 +1059,13 @@ function updateRoundTableName(table, value) {
 function commitRoundTableName(table, value) {
   if (!isRoundTableNameEditable(table)) return
   emit('updateRoundTableName', table.id, value.trim(), { commit: true })
+}
+
+const expandedAdvanceTableName = ref(null)
+function showGroupAdvanceTargets(table) {
+  return props.currentRound?.type === 'SCORE' && !isFeedbackOnlyScoreRound.value
+    && (table.categoryAdvanceTargets?.length > 0
+      || (props.currentRound.status === 'DRAFT' && props.getScoreTableGroups(table).length > 1))
 }
 
 const selectedRankingRole = ref(null)
@@ -2621,6 +2660,35 @@ p {
 
 .inline-target input {
   text-align: center;
+}
+
+.category-targets {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.category-target-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 68px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line, #2a323b);
+  border-radius: 8px;
+}
+
+.category-target-row input {
+  min-width: 0;
+  padding: 4px 6px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--line, #2a323b);
+  border-radius: 6px;
+}
+
+.category-target-row input[aria-invalid="true"] {
+  border-color: #b97836;
 }
 
 .inline-target input:disabled {

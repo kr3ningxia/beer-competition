@@ -36,6 +36,7 @@ import com.beercompetition.service.impl.round.RoundValidationPolicy;
 import com.beercompetition.judging.assignment.RoundCandidateSyncService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -71,6 +72,7 @@ public class ScoreConfirmationServiceImpl implements ScoreConfirmationService {
     private final EntryScanLabelService entryScanLabelService;
 
     private final RoundQuerySupport roundQuerySupport;
+    private final ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
 
     private final RoundValidationPolicy roundValidationPolicy;
 
@@ -96,14 +98,15 @@ public class ScoreConfirmationServiceImpl implements ScoreConfirmationService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ScoreConfirmationVO confirmScoreRoundTable(Long roundTableId, RoundTableConfirmationRequest request) {
         // 1) 校验非桌长评审的确认权限
         Long judgeId = BaseContext.getCurrentId();
         roundQuerySupport.requireActiveJudge(judgeId);
         RoundTable table = roundQuerySupport.requireRoundTable(roundTableId);
-        CompetitionRound round = competitionRoundMapper.selectById(table.getRoundId());
-        if (round == null || !RoundType.SCORE.name().equals(round.getRoundType()) || !RoundStatus.PUBLISHED.name().equals(round.getStatus())) {
+        CompetitionRound round = roundQuerySupport.requireRoundForUpdate(table.getCompetitionId(), table.getRoundId());
+        table = roundTableMapper.selectByIdForUpdate(roundTableId);
+        if (!RoundType.SCORE.name().equals(round.getRoundType()) || !RoundStatus.PUBLISHED.name().equals(round.getStatus())) {
             throw new BaseException("当前轮次不能确认本桌结果");
         }
         if (!RoundStatus.PUBLISHED.name().equals(table.getStatus())) {
@@ -140,7 +143,7 @@ public class ScoreConfirmationServiceImpl implements ScoreConfirmationService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void overrideScoreConfirmation(Long competitionId, Long roundTableId, AdminConfirmationOverrideRequest request) {
         // 1) 校验管理员现场确认的比赛、轮次和桌状态
         roundQuerySupport.requireCompetition(competitionId);
@@ -149,7 +152,11 @@ public class ScoreConfirmationServiceImpl implements ScoreConfirmationService {
             throw new ResourceNotFoundException("评审桌不存在");
         }
         CompetitionRound round = competitionRoundMapper.selectById(table.getRoundId());
-        if (round == null || !canOverrideConfirmation(round)) {
+        if (round != null && RoundType.SCORE.name().equals(round.getRoundType())) {
+            round = roundQuerySupport.requireRoundForUpdate(competitionId, table.getRoundId());
+            table = roundTableMapper.selectByIdForUpdate(roundTableId);
+        }
+        if (round == null || table == null || !canOverrideConfirmation(round)) {
             throw new BaseException("当前轮次不能现场确认");
         }
         if (RoundStatus.SUBMITTED.name().equals(table.getStatus()) || RoundStatus.LOCKED.name().equals(table.getStatus())) {
@@ -277,6 +284,7 @@ public class ScoreConfirmationServiceImpl implements ScoreConfirmationService {
                             .beerEntryId(item.getBeerEntryId())
                             .uuid(entry == null ? "" : entry.getUuid())
                             .shortCode(label == null ? "" : label.getShortCode())
+                            .categoryId(entry == null ? null : entry.getCategoryId())
                             .categoryName(entry == null ? "" : categoryNameById.getOrDefault(entry.getCategoryId(), ""))
                             .style(entry == null ? "" : entry.getStyle())
                             .consensusScore(finalScore == null ? null : finalScore.getConsensusScore())
@@ -298,6 +306,7 @@ public class ScoreConfirmationServiceImpl implements ScoreConfirmationService {
                 .overrideFlag(Objects.equals(table.getConfirmationOverrideFlag(), FLAG_TRUE))
                 .overrideReason(table.getConfirmationOverrideReason())
                 .overrideTime(table.getConfirmationOverrideTime())
+                .scoreCategories(scoreRoundAdvancePolicy.categories(table, entryById.values()))
                 .entries(entries)
                 .build();
     }
@@ -326,14 +335,7 @@ public class ScoreConfirmationServiceImpl implements ScoreConfirmationService {
         if (isFeedbackOnlyCompetition(table.getCompetitionId())) {
             return;
         }
-        long advancedCount = finalScoreByEntry.values().stream()
-                .filter(score -> Objects.equals(score.getAdvancedFlag(), FLAG_TRUE))
-                .count();
-        int targetCount = table.getTargetCount() == null ? 0 : table.getTargetCount();
-        // 允许实际晋级少于目标数量（缺额），但不能超过。
-        if (advancedCount > targetCount) {
-            throw new BaseException("晋级数量不能超过目标数量 " + targetCount);
-        }
+        scoreRoundAdvancePolicy.validateQuota(table, tableEntries, finalScoreByEntry);
     }
 
     private int resolveConfirmationRequiredCount(RoundTable table) {
@@ -425,12 +427,7 @@ public class ScoreConfirmationServiceImpl implements ScoreConfirmationService {
         if (isFeedbackOnlyCompetition(table.getCompetitionId())) {
             return true;
         }
-        long advancedCount = finalScoreByEntry.values().stream()
-                .filter(score -> Objects.equals(score.getAdvancedFlag(), FLAG_TRUE))
-                .count();
-        int targetCount = table.getTargetCount() == null ? 0 : table.getTargetCount();
-        // 所有酒款均已汇总，且晋级数量不超过目标即可进入确认（允许少选，即缺额）。
-        return advancedCount <= targetCount;
+        return scoreRoundAdvancePolicy.quotaIssue(table, tableEntries, finalScoreByEntry) == null;
     }
 
     private CompetitionType resolveCompetitionType(Competition competition) {

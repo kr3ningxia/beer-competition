@@ -1,5 +1,6 @@
 package com.beercompetition.judging.round;
 
+import com.beercompetition.judging.scoring.ScoreRoundAdvancePolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.beercompetition.mapper.BeerEntryMapper;
 import com.beercompetition.mapper.CompetitionRoundMapper;
@@ -73,6 +74,7 @@ public class RoundOverviewQueryService {
     private final RoundTableConfirmationMapper roundTableConfirmationMapper;
 
     private final RoundQuerySupport roundQuerySupport;
+    private final ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
 
     private final RoundValidationPolicy roundValidationPolicy;
 
@@ -212,6 +214,8 @@ public class RoundOverviewQueryService {
                 .categoryMode(resolveCategoryMode(table))
                 .categoryName(resolveCategoryName(table, categoryNameById))
                 .targetCount(table.getTargetCount())
+                .categoryAdvanceTargets(RoundType.SCORE.name().equals(currentRound.getRoundType())
+                        ? scoreRoundAdvancePolicy.readTargets(table.getId()) : List.of())
                 .targetMode(table.getTargetMode())
                 .status(table.getStatus())
                 .entryUuids(entries.stream()

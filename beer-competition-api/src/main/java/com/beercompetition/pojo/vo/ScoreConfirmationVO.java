@@ -10,6 +10,8 @@ import java.util.List;
 @Builder
 public class ScoreConfirmationVO {
 
+    private List<ScoreRoundCategoryVO> scoreCategories;
+
     private Long roundTableId;
     private String competitionType;
     private String tableName;

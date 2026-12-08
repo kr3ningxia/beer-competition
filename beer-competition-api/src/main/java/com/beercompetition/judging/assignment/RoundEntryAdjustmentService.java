@@ -1,5 +1,6 @@
 package com.beercompetition.judging.assignment;
 
+import com.beercompetition.judging.scoring.ScoreRoundAdvancePolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.beercompetition.common.context.BaseContext;
@@ -31,6 +32,7 @@ import com.beercompetition.service.impl.round.RoundConstants;
 import com.beercompetition.service.impl.round.RoundQuerySupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -59,12 +61,13 @@ public class RoundEntryAdjustmentService {
     private final ScoreRecordMapper scoreRecordMapper;
     private final AdminOperationLogMapper adminOperationLogMapper;
     private final ScoreRoundResultSupport scoreRoundResultSupport;
+    private final ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
     private final ScoreConfirmationService scoreConfirmationService;
 
     /**
      * 摘除：把某款酒从首轮评审桌移除，保留其评分数据以便回补还原。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void removeEntryFromRoundTable(Long competitionId, Long roundId, Long roundTableId, String entryUuid, String reason) {
         AdjustmentContext context = requireAdjustableScoreRound(competitionId, roundId, roundTableId);
         BeerEntry entry = requireCompetitionEntry(competitionId, entryUuid);
@@ -95,7 +98,7 @@ public class RoundEntryAdjustmentService {
     /**
      * 加入：回补此前摘除的酒款，或补充新入库酒款（新酒款需在本轮重新评分）。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void addEntryToRoundTable(Long competitionId, Long roundId, Long roundTableId, String entryUuid, String reason) {
         AdjustmentContext context = requireAdjustableScoreRound(competitionId, roundId, roundTableId);
         BeerEntry entry = requireCompetitionEntry(competitionId, entryUuid);
@@ -105,7 +108,15 @@ public class RoundEntryAdjustmentService {
         if (findRoundEntry(roundId, entry.getId()) != null) {
             throw new BaseException("该酒款已在当前轮次");
         }
-        assertCategoryCompatible(context.table(), entry);
+        ScoreRecord finalRecord = scoreRecordMapper.selectOne(new LambdaQueryWrapper<ScoreRecord>()
+                .eq(ScoreRecord::getBeerEntryId, entry.getId())
+                .eq(ScoreRecord::getFinalFlag, FLAG_TRUE)
+                .last("LIMIT 1"));
+        boolean hasGroupTargets = scoreRoundAdvancePolicy.validateEntryChange(context.table(), entry,
+                finalRecord != null && Objects.equals(finalRecord.getAdvancedFlag(), FLAG_TRUE), true);
+        if (!hasGroupTargets) {
+            assertCategoryCompatible(context.table(), entry);
+        }
 
         rollbackSubmittedTable(context);
         int nextSortOrder = roundTableEntryMapper.selectList(new LambdaQueryWrapper<RoundTableEntry>()
@@ -125,11 +136,7 @@ public class RoundEntryAdjustmentService {
                 .build();
         roundTableEntryMapper.insert(roundEntry);
         recomputeTableCategory(context.table());
-        // 回补：若该酒款保留了桌长汇总结果，按其重建晋级标记与轮次结果，等价于还原摘除前状态。
-        ScoreRecord finalRecord = scoreRecordMapper.selectOne(new LambdaQueryWrapper<ScoreRecord>()
-                .eq(ScoreRecord::getBeerEntryId, entry.getId())
-                .eq(ScoreRecord::getFinalFlag, FLAG_TRUE)
-                .last("LIMIT 1"));
+        // 回补已汇总酒款时还原其晋级标记。
         if (finalRecord != null) {
             scoreRoundResultSupport.syncFirstRoundAdvance(roundEntry, finalRecord);
         }
@@ -151,8 +158,8 @@ public class RoundEntryAdjustmentService {
         if (!Set.of(RoundStatus.PUBLISHED.name(), RoundStatus.SUBMITTED.name()).contains(round.getStatus())) {
             throw new BaseException("只有已发布且未锁定的首轮可以调整酒款");
         }
-        RoundTable table = roundQuerySupport.requireRoundTable(roundTableId);
-        if (!Objects.equals(table.getRoundId(), roundId) || !Objects.equals(table.getCompetitionId(), competitionId)) {
+        RoundTable table = roundTableMapper.selectByIdForUpdate(roundTableId);
+        if (table == null || !Objects.equals(table.getRoundId(), roundId) || !Objects.equals(table.getCompetitionId(), competitionId)) {
             throw new ResourceNotFoundException("评审桌不存在");
         }
         if (RoundStatus.LOCKED.name().equals(table.getStatus())) {

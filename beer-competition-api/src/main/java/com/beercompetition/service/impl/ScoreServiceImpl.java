@@ -1,5 +1,7 @@
 package com.beercompetition.service.impl;
 
+import com.beercompetition.judging.scoring.ScoreRoundAdvancePolicy;
+import com.beercompetition.service.impl.round.RoundQuerySupport;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.beercompetition.common.context.BaseContext;
 import com.beercompetition.common.exception.BaseException;
@@ -59,6 +61,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -94,6 +97,8 @@ public class ScoreServiceImpl implements ScoreService {
     private final JudgeTableMapper judgeTableMapper;
     private final JudgeScoreSessionMapper judgeScoreSessionMapper;
     private final RoundTableMapper roundTableMapper;
+    private final ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
+    private final RoundQuerySupport roundQuerySupport;
     private final RoundTableEntryMapper roundTableEntryMapper;
     private final RoundTableMemberMapper roundTableMemberMapper;
     private final ScoreRecordMapper scoreRecordMapper;
@@ -271,7 +276,7 @@ public class ScoreServiceImpl implements ScoreService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ScoreRecordVO finalizeTableScore(String uuid, TableScoreFinalizeRequest request) {
         // 1) 校验桌长汇总权限
         BeerEntry entry = requireEntry(uuid);
@@ -285,7 +290,15 @@ public class ScoreServiceImpl implements ScoreService {
         }
         JudgeAssignment captainAssignment = requireCaptainAssignment(entry.getCompetitionId());
         RoundTableEntry roundEntry = requireScoreRoundTask(entry.getId(), JudgeRoleType.CAPTAIN.name(), true);
-        rejectCaptainFinalAfterSubmitted(roundEntry);
+        roundQuerySupport.requireRoundForUpdate(entry.getCompetitionId(), roundEntry.getRoundId());
+        RoundTable table = roundTableMapper.selectByIdForUpdate(roundEntry.getRoundTableId());
+        rejectCaptainFinalAfterSubmitted(table);
+        if (roundTableEntryMapper.selectById(roundEntry.getId()) == null) {
+            throw new BaseException("该酒款已移出本桌");
+        }
+        if (!feedbackOnly) {
+            scoreRoundAdvancePolicy.validateEntryChange(table, entry, Boolean.TRUE.equals(request.getAdvanced()), false);
+        }
         ScoreRecord finalRecord = scoreRecordMapper.selectOne(new LambdaQueryWrapper<ScoreRecord>()
                 .eq(ScoreRecord::getBeerEntryId, entry.getId())
                 .eq(ScoreRecord::getFinalFlag, 1)
@@ -398,8 +411,7 @@ public class ScoreServiceImpl implements ScoreService {
                 || !Objects.equals(Objects.equals(current.getAdvancedFlag(), FLAG_TRUE), Boolean.TRUE.equals(request.getAdvanced()));
     }
 
-    private void rejectCaptainFinalAfterSubmitted(RoundTableEntry roundEntry) {
-        RoundTable table = roundTableMapper.selectById(roundEntry.getRoundTableId());
+    private void rejectCaptainFinalAfterSubmitted(RoundTable table) {
         if (table != null && (RoundStatus.SUBMITTED.name().equals(table.getStatus()) || RoundStatus.LOCKED.name().equals(table.getStatus()))) {
             throw new BaseException("本桌结果已提交，需主办方重新开放后才能修改");
         }
@@ -452,11 +464,7 @@ public class ScoreServiceImpl implements ScoreService {
         if (resolveCompetitionType(competitionMapper.selectById(table.getCompetitionId())) == CompetitionType.FEEDBACK_ONLY) {
             return true;
         }
-        long advancedCount = finalScoreByEntry.values().stream()
-                .filter(score -> Objects.equals(score.getAdvancedFlag(), FLAG_TRUE))
-                .count();
-        // 所有酒款均已汇总，且晋级数量不超过目标即可提交（允许缺额）。
-        return advancedCount <= (table.getTargetCount() == null ? 0 : table.getTargetCount());
+        return scoreRoundAdvancePolicy.quotaIssue(table, tableEntries, finalScoreByEntry) == null;
     }
 
     private int compareDecimal(BigDecimal left, BigDecimal right) {

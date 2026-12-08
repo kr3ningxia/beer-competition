@@ -1,5 +1,6 @@
 package com.beercompetition.judging.round;
 
+import com.beercompetition.judging.scoring.ScoreRoundAdvancePolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.beercompetition.common.exception.BaseException;
 import com.beercompetition.billing.beercoin.BeerCoinSettlementService;
@@ -38,6 +39,7 @@ import com.beercompetition.service.impl.round.RoundQuerySupport;
 import com.beercompetition.service.impl.round.RoundValidationPolicy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -77,6 +79,7 @@ public class RoundLifecycleServiceImpl implements RoundLifecycleService {
     private final AwardService awardService;
 
     private final RoundQuerySupport roundQuerySupport;
+    private final ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
 
     private final RoundValidationPolicy roundValidationPolicy;
 
@@ -125,14 +128,14 @@ public class RoundLifecycleServiceImpl implements RoundLifecycleService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void completeFirstRound(Long competitionId, Long roundId) {
         // 1) 查询第一轮并校验评分结果
         Competition competition = roundQuerySupport.requireCompetition(competitionId);
         if (roundValidationPolicy.parseCompetitionStatus(competition) != CompetitionStatus.JUDGING) {
             throw new BaseException("只有评审中的比赛可以确认首轮完成");
         }
-        CompetitionRound round = roundQuerySupport.requireRound(competitionId, roundId);
+        CompetitionRound round = roundQuerySupport.requireRoundForUpdate(competitionId, roundId);
         if (!RoundType.SCORE.name().equals(round.getRoundType())) {
             throw new BaseException("只有首轮评分制轮次可以执行此操作");
         }
@@ -164,16 +167,7 @@ public class RoundLifecycleServiceImpl implements RoundLifecycleService {
             if (!missing.isEmpty()) {
                 throw new BaseException(table.getTableName() + "还有酒款未完成桌长汇总");
             }
-            long advancedCount = tableEntries.stream()
-                    .map(RoundTableEntry::getBeerEntryId)
-                    .map(finalScoreByEntry::get)
-                    .filter(Objects::nonNull)
-                    .filter(score -> Objects.equals(score.getAdvancedFlag(), FLAG_TRUE))
-                    .count();
-            // 允许实际晋级少于目标数量（缺额），但不能超过。
-            if (advancedCount > table.getTargetCount()) {
-                throw new BaseException(table.getTableName() + "晋级数量不能超过目标数量 " + table.getTargetCount());
-            }
+            scoreRoundAdvancePolicy.validateQuota(table, tableEntries, finalScoreByEntry);
         }
 
         // 2) 根据桌长汇总写入晋级结果

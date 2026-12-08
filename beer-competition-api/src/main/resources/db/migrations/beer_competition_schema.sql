@@ -1486,6 +1486,7 @@ CREATE TABLE `round_result` (
 -- Table structure for table `round_table`
 --
 
+DROP TABLE IF EXISTS `round_table_advance_target`;
 DROP TABLE IF EXISTS `round_table`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -1515,6 +1516,19 @@ CREATE TABLE `round_table` (
   KEY `idx_round_table_category` (`category_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='评审轮次桌表';
 /*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `round_table_advance_target`
+--
+
+CREATE TABLE IF NOT EXISTS `round_table_advance_target` (
+  `round_table_id` bigint NOT NULL COMMENT '评审桌ID',
+  `category_id` bigint NOT NULL COMMENT '参赛组别ID',
+  `target_count` int unsigned NOT NULL COMMENT '组别晋级名额',
+  PRIMARY KEY (`round_table_id`, `category_id`),
+  CONSTRAINT `fk_round_table_advance_target_table` FOREIGN KEY (`round_table_id`)
+    REFERENCES `round_table` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='首轮评审桌组别晋级名额';
 
 --
 -- Table structure for table `round_table_confirmation`

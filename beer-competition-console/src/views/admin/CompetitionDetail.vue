@@ -1098,6 +1098,7 @@
             :is-judge-active="isJudgeActive"
             :get-round-entry-assignment="getRoundEntryAssignment"
             :get-round-table-issues="getRoundTableIssues"
+            :get-score-table-groups="getScoreTableGroups"
             :get-round-table-advisories="getRoundTableAdvisories"
             :get-base-table-advisories="getBaseTableAdvisories"
             :disabled-judge-pool="disabledJudgePool"
@@ -1131,6 +1132,7 @@
             @update-round-table-name="updateRoundTableName"
             @update-table-scope="updateRoundTableScope"
             @update-table-target="updateRoundTableTarget"
+            @update-category-target="updateRoundTableCategoryTarget"
             @set-round-captain="setRoundCaptainForSelectedTable"
             @update-round-target-mode="updateRoundTargetMode"
             @add-round-table="addRoundTable"
@@ -5361,11 +5363,12 @@ function applyRoundState(preferredRoundId = activeRoundId.value, options = {}) {
         .filter(Boolean),
       rankings: table.rankings || buildEmptyRankings(Number(table.targetCount || 3), table.targetMode),
       categoryRankings: table.categoryRankings || [],
+      categoryAdvanceTargets: table.categoryAdvanceTargets || [],
     })),
   }))
   rounds.value.forEach((round) => {
     const pool = getPoolEntriesForRound(round)
-    round.tables.forEach((table) => syncRoundTableScope(table, pool))
+    round.tables.forEach((table) => syncRoundTableScope(table, pool, round))
   })
   if (!rounds.value.some((round) => round.roundNo === 1)) {
     syncFirstRoundDraftTables()
@@ -5422,13 +5425,14 @@ function syncFirstRoundDraftTables() {
         categoryId: previous.categoryId ?? null,
         categoryMode: previous.categoryMode || 'EMPTY',
         categoryName: previous.categoryName || '',
-        targetCount: Number(previous.targetCount || 3),
+        targetCount: Number(previous.targetCount ?? 3),
+        categoryAdvanceTargets: previous.categoryAdvanceTargets || [],
         targetMode: 'ADVANCE_COUNT',
         sortOrder: index,
         entryUuids: (previous.entryUuids || []).filter((uuid) => storedUuids.has(uuid)),
         rankings: previous.rankings || buildEmptyRankings(Number(previous.targetCount || 3), 'ADVANCE_COUNT'),
       }
-      syncRoundTableScope(draftTable, storedPool)
+      syncRoundTableScope(draftTable, storedPool, firstRoundDraft)
       return draftTable
     })
   firstRoundDraft.tables.splice(0, firstRoundDraft.tables.length, ...tables)
@@ -6937,7 +6941,7 @@ function buildRoundValidationIssues(round) {
   }
   const duplicates = assigned.filter((uuid, index, list) => list.indexOf(uuid) !== index)
   if (duplicates.length) issues.push(`${round.name}存在重复分配酒款`)
-  round.tables.forEach((table) => issues.push(...getRoundTableIssues(table)))
+  round.tables.forEach((table) => issues.push(...getRoundTableIssues(table, round)))
   return [...new Set(issues)]
 }
 
@@ -6956,7 +6960,7 @@ function getRoundPublishStageIssue(round) {
   return ''
 }
 
-function getRoundTableIssues(table) {
+function getRoundTableIssues(table, round = currentRound.value) {
   const issues = []
   const targetLabel = resolveTableTargetLabel(table)
   const tableName = table.name?.trim() || '未命名评审桌'
@@ -6967,7 +6971,23 @@ function getRoundTableIssues(table) {
     .filter((ref) => ref.active)
     .map((ref) => ref.judgePublicId))
   if (disabledJudgeCount) issues.push(`${tableName}有 ${disabledJudgeCount} 位评审已停用，请替换或移除`)
-  if (isFeedbackOnlyCompetition.value && currentRound.value?.type === 'SCORE') return issues
+  if (round?.type === 'SCORE') {
+    if (isFeedbackOnlyCompetition.value) return issues
+    if (round.status !== 'DRAFT') return issues
+    const groups = getScoreTableGroups(table)
+    if (groups.length > 1) {
+      for (const group of groups) {
+        const label = [tableName, group.categoryName].join(' · ')
+        if (group.categoryId == null) issues.push(tableName + '有酒款缺少参赛组别')
+        else if (group.targetCount == null) issues.push(label + '的晋级数量未填写')
+        else if (group.targetCount > group.entryCount) issues.push(label + '的晋级数量超过酒款数')
+      }
+      if (issues.length === 0 && !groups.some((group) => group.targetCount > 0)) {
+        issues.push(tableName + '至少需要 1 个晋级名额')
+      }
+      return issues
+    }
+  }
   if (!Number(table.targetCount || 0)) issues.push(`${tableName}${targetLabel}不能为空`)
   if (table.targetMode !== 'MEDALS' && Number(table.targetCount || 0) > table.entryUuids.length) issues.push(`${tableName}${targetLabel}超过候选酒款数`)
   if (table.targetMode === 'MEDALS' && Number(table.targetCount || 0) !== 3) issues.push(`${tableName}奖牌轮固定为金、银、铜 3 个名额`)
@@ -7112,12 +7132,50 @@ function inferTableScope(table, poolEntries = currentPoolEntries.value) {
   return { categoryId: null, categoryMode: 'MIXED', categoryName: '混合' }
 }
 
-function syncRoundTableScope(table, poolEntries = currentPoolEntries.value) {
+function getScoreTableGroups(table, poolEntries = currentPoolEntries.value) {
+  const assigned = new Set(table.entryUuids || [])
+  const targets = new Map((table.categoryAdvanceTargets || []).map((item) => [String(item.categoryId), item.targetCount]))
+  const groups = new Map()
+  for (const entry of poolEntries) {
+    if (!assigned.has(entry.uuid)) continue
+    const categoryId = entry.categoryId ?? null
+    const key = String(categoryId)
+    if (!groups.has(key)) {
+      groups.set(key, {
+        categoryId,
+        categoryName: categoryId == null ? '未分组' : (entry.categoryName || getCategoryNameById(categoryId)),
+        entryCount: 0,
+        targetCount: targets.get(key) ?? null,
+      })
+    }
+    groups.get(key).entryCount++
+  }
+  const order = new Map((competition.value?.categories || []).map((item, index) => [String(item.id), index]))
+  return [...groups.values()].sort((left, right) => (
+    (order.get(String(left.categoryId)) ?? Infinity) - (order.get(String(right.categoryId)) ?? Infinity)
+      || Number(left.categoryId ?? Infinity) - Number(right.categoryId ?? Infinity)
+  ))
+}
+
+function syncRoundTableScope(table, poolEntries = currentPoolEntries.value, round = currentRound.value) {
   if (!table) return
   const scope = inferTableScope(table, poolEntries)
   table.categoryId = scope.categoryId
   table.categoryMode = scope.categoryMode
   table.categoryName = scope.categoryName
+  if (round?.type !== 'SCORE' || round.status !== 'DRAFT' || isFeedbackOnlyCompetition.value) return
+  const groups = getScoreTableGroups(table, poolEntries)
+  const configuredGroups = groups.filter((group) => group.targetCount != null)
+  if (groups.length > 1) {
+    if (table.categoryAdvanceTargets?.length) {
+      table.targetCount = configuredGroups.reduce((sum, group) => sum + group.targetCount, 0)
+    }
+    table.categoryAdvanceTargets = configuredGroups.map(({ categoryId, targetCount }) => ({ categoryId, targetCount }))
+  } else if (table.categoryAdvanceTargets?.length || !table.targetCount) {
+    const [group] = groups
+    table.targetCount = group?.targetCount > 0 && group.targetCount <= group.entryCount ? group.targetCount : null
+    table.categoryAdvanceTargets = []
+  }
 }
 
 function getCategoryNameById(categoryId) {
@@ -7773,6 +7831,22 @@ function updateRoundTableTarget(tableId, targetCount) {
   markRoundAllocationDirty()
 }
 
+function updateRoundTableCategoryTarget(tableId, categoryId, rawValue) {
+  if (currentRound.value?.type !== 'SCORE' || currentRound.value.status !== 'DRAFT') return
+  const table = currentRoundTables.value.find((item) => item.id === tableId)
+  if (!table || categoryId == null) return
+  const targetCount = rawValue === '' ? null : Number(rawValue)
+  if (targetCount != null && (!Number.isInteger(targetCount) || targetCount < 0 || targetCount > 2147483647)) {
+    ElMessage.warning('晋级数量须为非负整数')
+    return
+  }
+  table.categoryAdvanceTargets = (table.categoryAdvanceTargets || [])
+    .filter((item) => String(item.categoryId) !== String(categoryId))
+  if (targetCount != null) table.categoryAdvanceTargets.push({ categoryId, targetCount })
+  table.targetCount = table.categoryAdvanceTargets.reduce((sum, item) => sum + item.targetCount, 0)
+  markRoundAllocationDirty()
+}
+
 function updateRoundTargetMode(mode) {
   if (!currentRound.value || currentRound.value.type !== 'RANKING' || currentRound.value.status !== 'DRAFT') return
   const normalizedMode = ['TOP_N', 'MEDALS', 'CHAMPION'].includes(mode) ? mode : 'TOP_N'
@@ -7915,7 +7989,7 @@ async function persistCurrentRoundAllocation(options = {}) {
 
 function buildRoundAllocationPayload(round) {
   const pool = getPoolEntriesForRound(round)
-  round.tables.forEach((table) => syncRoundTableScope(table, pool))
+  round.tables.forEach((table) => syncRoundTableScope(table, pool, round))
   return {
     allocationRevision: Number(round.allocationRevision || 0),
     tables: round.tables.map((table, index) => ({
@@ -7924,7 +7998,11 @@ function buildRoundAllocationPayload(round) {
       captainPublicId: table.captainPublicId,
       categoryId: table.categoryId ?? undefined,
       categoryMode: table.categoryMode || (table.categoryId != null ? 'CATEGORY' : 'EMPTY'),
-      targetCount: Number(table.targetCount || 1),
+      targetCount: Number(table.targetCount ?? 0),
+      categoryAdvanceTargets: round.type === 'SCORE' && !isFeedbackOnlyCompetition.value
+        && getScoreTableGroups(table, pool).length > 1 && (table.categoryAdvanceTargets?.length || !table.targetCount)
+        ? (table.categoryAdvanceTargets || [])
+        : undefined,
       targetMode: table.targetMode || (round.type === 'SCORE' ? 'ADVANCE_COUNT' : 'TOP_N'),
       sortOrder: index,
       participantPublicIds: getTableParticipantPublicIds(table),

@@ -219,9 +219,11 @@ public class RoundQuerySupport {
 
     public Map<Long, String> listCategoryNames(Long competitionId) {
         return competitionCategoryMapper.selectList(new LambdaQueryWrapper<CompetitionCategory>()
-                        .eq(CompetitionCategory::getCompetitionId, competitionId))
+                        .eq(CompetitionCategory::getCompetitionId, competitionId)
+                        .orderByAsc(CompetitionCategory::getSortOrder, CompetitionCategory::getId))
                 .stream()
-                .collect(Collectors.toMap(CompetitionCategory::getId, CompetitionCategory::getName, (left, right) -> left));
+                .collect(Collectors.toMap(CompetitionCategory::getId, CompetitionCategory::getName,
+                        (left, right) -> left, LinkedHashMap::new));
     }
 
     public Map<String, CompetitionStyleConfig> listStyleSnapshot(Long competitionId) {

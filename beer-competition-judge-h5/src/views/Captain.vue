@@ -13,7 +13,7 @@
           </div>
           <div v-if="!isFeedbackOnlyCompetition">
             <span>已选晋级</span>
-            <strong>{{ initialBoardLoading ? '- / -' : `${advancedUuids.length} / ${advanceTargetCount}` }}</strong>
+            <strong>{{ initialBoardLoading ? '- / -' : `${activeAdvanceCount} / ${activeAdvanceTarget}` }}</strong>
           </div>
           <div>
             <span>同桌确认</span>
@@ -73,8 +73,9 @@
           <h2 class="section-title compact">本轮任务</h2>
           <span class="pill status-warn">{{ board?.competition?.flightName }}</span>
         </div>
+        <ScoreCategoryTabs :categories="groups" :active-key="activeCategoryKey" @select="selectCategory" />
         <div class="board-list">
-          <article v-for="entry in boardEntries" :key="entry.uuid" class="board-row">
+          <article v-for="entry in visibleEntries" :key="entry.uuid" class="board-row">
             <button class="board-entry-main" type="button" @click="$router.push(`/captain/${entry.uuid}`)">
               <span>
                 <strong>{{ displayShortCode(entry) }}</strong>
@@ -230,10 +231,9 @@
           />
         </label>
         <label v-if="!isFeedbackOnlyCompetition" :class="['advance-line', 'final-advance', { active: form.advanced }]">
-          <input :checked="form.advanced" type="checkbox" :disabled="tableLocked" @change="handleAdvanceToggle" />
+          <input :checked="form.advanced" type="checkbox" :disabled="tableLocked || (detailCategory?.targetCount === 0 && !form.advanced)" @change="handleAdvanceToggle" />
           <span>加入晋级名单</span>
         </label>
-        <p v-if="!isFeedbackOnlyCompetition" class="caption">本桌最多可晋级 {{ advanceTargetCount }} 款。</p>
         <button class="button primary full" type="button" :disabled="!canFinalize" @click="submitFinal">
           {{ finalButtonText }}
         </button>
@@ -245,7 +245,7 @@
     <section v-if="advanceLimitDialogOpen" class="advance-limit-overlay" role="dialog" aria-modal="true" aria-labelledby="advance-limit-title">
       <div class="advance-limit-dialog">
         <h2 id="advance-limit-title">晋级名额已满</h2>
-        <p>本桌最多可晋级 {{ advanceTargetCount }} 款，当前已选 {{ advancedUuids.length }} 款。请先取消其他酒款的晋级，再加入这款。</p>
+        <p>{{ detailCategory?.targetCount != null ? detailCategory.categoryName : '本桌' }}已选 {{ activeAdvanceCount }} / {{ activeAdvanceTarget }} 款。</p>
         <button class="button primary full" type="button" @click="advanceLimitDialogOpen = false">知道了</button>
       </div>
     </section>
@@ -284,6 +284,8 @@ import {
   submitScoreRoundTable,
 } from '@/api/judge'
 import JudgeBottomNav from '@/components/JudgeBottomNav.vue'
+import ScoreCategoryTabs from '@/components/ScoreCategoryTabs.vue'
+import { scoreCategoryKey, useScoreRoundCategories } from '@/utils/scoreRoundCategories'
 import StyleDetailDialog from '@/components/StyleDetailDialog.vue'
 import { clearDraft, draftKey, readDraft, writeDraft } from '@/utils/draftCache'
 import { formatAbvWithUnit } from '@/utils/formatters'
@@ -339,18 +341,40 @@ const confirmationReady = computed(() => Boolean(scoreConfirmation.value?.overri
 const confirmationProgressText = computed(() => `${confirmationConfirmedCount.value} / ${confirmationRequiredCount.value}`)
 const advanceTargetCount = computed(() => Number(board.value?.roundTable?.targetCount || 0) || '-')
 const numericAdvanceTarget = computed(() => Number(board.value?.roundTable?.targetCount || 0))
+const { groups, activeCategory, activeCategoryKey, visibleEntries, selectCategory } = useScoreRoundCategories({
+  judgeId: () => me.value?.id,
+  tableId: () => board.value?.roundTable?.roundTableId ?? board.value?.competition?.roundTableId,
+  categories: () => board.value?.roundTable?.scoreCategories,
+  entries: boardEntries,
+})
+const detailCategory = computed(() => groups.value.find((group) => (
+  scoreCategoryKey(group.categoryId) === scoreCategoryKey(entry.value?.categoryId)
+)))
+const quotaCategory = computed(() => uuid.value ? detailCategory.value : activeCategory.value)
+const activeAdvanceTarget = computed(() => quotaCategory.value?.targetCount ?? advanceTargetCount.value)
+
+function categoryAdvanceCount(categoryId) {
+  const key = scoreCategoryKey(categoryId)
+  return boardEntries.value.filter((item) => item.advanced && scoreCategoryKey(item.categoryId) === key).length
+}
+
+const activeAdvanceCount = computed(() => quotaCategory.value?.targetCount != null
+  ? categoryAdvanceCount(quotaCategory.value.categoryId)
+  : advancedUuids.value.length)
 const currentEntryAlreadyAdvanced = computed(() => advancedUuids.value.includes(uuid.value))
 const advanceLimitReached = computed(() => (
-  numericAdvanceTarget.value > 0
-  && advancedUuids.value.length >= numericAdvanceTarget.value
+  activeAdvanceTarget.value !== '-'
+  && activeAdvanceCount.value >= activeAdvanceTarget.value
   && !currentEntryAlreadyAdvanced.value
 ))
+const overQuotaCategory = computed(() => groups.value.find((group) => group.targetCount != null
+  && categoryAdvanceCount(group.categoryId) > group.targetCount))
+const tableOverQuota = computed(() => Boolean(overQuotaCategory.value)
+  || (numericAdvanceTarget.value > 0 && advancedUuids.value.length > numericAdvanceTarget.value))
 const tableReadyForReview = computed(() => {
   if (!boardEntries.value.length) return false
   if (isFeedbackOnlyCompetition.value) return finalizedCount.value === boardEntries.value.length
-  // 已选晋级不超过目标即可进入核对（允许少于目标，即缺额）。
-  const targetOk = numericAdvanceTarget.value <= 0 || advancedUuids.value.length <= numericAdvanceTarget.value
-  return finalizedCount.value === boardEntries.value.length && targetOk
+  return finalizedCount.value === boardEntries.value.length && !tableOverQuota.value
 })
 const tableReviewProgressText = computed(() => (
   isFeedbackOnlyCompetition.value
@@ -408,13 +432,17 @@ const captainSummaryBadges = computed(() => {
   const badges = [
     `待汇总 ${unfinalizedCount.value} 款`,
   ]
-  if (!isFeedbackOnlyCompetition.value && numericAdvanceTarget.value > 0 && finalizedCount.value === boardEntries.value.length && advancedUuids.value.length > numericAdvanceTarget.value) {
-    badges.push(`已选晋级超过名额 ${numericAdvanceTarget.value} 款`)
+  if (!isFeedbackOnlyCompetition.value && tableOverQuota.value) {
+    const group = overQuotaCategory.value
+    badges.push(group
+      ? `${group.categoryName}晋级超过 ${group.targetCount} 款`
+      : `本桌晋级超过 ${numericAdvanceTarget.value} 款`)
   }
   return badges
 })
 const nextActionEntry = computed(() => (
-  readyFinalizeEntries.value[0]
+  visibleEntries.value.find(readyForFinalize)
+  || readyFinalizeEntries.value[0]
   || boardEntries.value.find((item) => !item.finalized)
   || boardEntries.value.find((item) => item.advanced)
   || boardEntries.value[0]

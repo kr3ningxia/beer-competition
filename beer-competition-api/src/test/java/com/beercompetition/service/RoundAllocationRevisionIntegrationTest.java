@@ -4,12 +4,17 @@ import com.beercompetition.common.exception.BaseException;
 import com.beercompetition.judging.assignment.RoundAllocationService;
 import com.beercompetition.judging.assignment.RoundCandidateSyncService;
 import com.beercompetition.judging.round.RoundQueryService;
+import com.beercompetition.judging.scoring.ScoreRoundAdvancePolicy;
+import com.beercompetition.pojo.dto.CategoryAdvanceTarget;
 import com.beercompetition.pojo.dto.NextRoundCreateRequest;
 import com.beercompetition.pojo.dto.RoundAllocationRequest;
 import com.beercompetition.pojo.dto.RoundTableAllocationRequest;
 import com.beercompetition.pojo.enums.RoundStatus;
+import com.beercompetition.pojo.enums.EntryStatus;
 import com.beercompetition.pojo.enums.RoundTargetMode;
 import com.beercompetition.pojo.po.CompetitionRound;
+import com.beercompetition.pojo.po.BeerEntry;
+import com.beercompetition.service.impl.round.RoundQuerySupport;
 import com.beercompetition.pojo.vo.CompetitionRoundVO;
 import com.beercompetition.testsupport.BeerCompetitionTestData;
 import com.beercompetition.testsupport.IntegrationTestBase;
@@ -34,6 +39,51 @@ class RoundAllocationRevisionIntegrationTest extends IntegrationTestBase {
 
     @Autowired
     private RoundQueryService roundQueryService;
+
+    @Autowired
+    private RoundQuerySupport roundQuerySupport;
+
+    @Autowired
+    private ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
+
+    @Test
+    void firstRoundDraftSavesGroupTargetsAndRequiresAllGroupsAtPublish() {
+        var fixture = testData.createFixture(testRun);
+        Long competitionId = fixture.competition().getId();
+        Long groupB = testData.createCategory(competitionId, testRun + "-第二组").getId();
+        BeerEntry entryB = testData.createEntry(testRun, competitionId, fixture.portalB().brewery().getId(),
+                groupB, testRun + "-第二组酒款", EntryStatus.STORED, true);
+        var first = testData.createPublishedScoreRound(fixture, List.of(fixture.entryA1(), entryB), 1);
+        Long roundId = first.round().getId();
+        jdbcTemplate.update("UPDATE competition_round SET status = 'DRAFT' WHERE id = ?", roundId);
+
+        var table = new RoundTableAllocationRequest();
+        table.setName("混合桌");
+        table.setCaptainPublicId(fixture.captain().getPublicId());
+        table.setTargetCount(9);
+        table.setEntryUuids(List.of(fixture.entryA1().getUuid(), entryB.getUuid()));
+        var request = new RoundAllocationRequest();
+        request.setAllocationRevision(0L);
+        request.setTables(List.of(table));
+        var groupAQuota = new CategoryAdvanceTarget(fixture.category().getId(), 1);
+        table.setCategoryAdvanceTargets(List.of(groupAQuota));
+        roundAllocationService.saveRoundAllocation(competitionId, roundId, request);
+
+        var incomplete = roundQuerySupport.listRoundTables(roundId).get(0);
+        assertThat(incomplete.getTargetCount()).isEqualTo(1);
+        assertThatThrownBy(() -> scoreRoundAdvancePolicy.validateForPublish(incomplete, roundQuerySupport.listRoundEntries(roundId)))
+                .isInstanceOf(BaseException.class).hasMessageContaining("的晋级数量未填写");
+
+        request.setAllocationRevision(1L);
+        var groupBQuota = new CategoryAdvanceTarget(groupB, 0);
+        table.setCategoryAdvanceTargets(List.of(groupAQuota, groupBQuota));
+        roundAllocationService.saveRoundAllocation(competitionId, roundId, request);
+        var saved = roundQuerySupport.listRoundTables(roundId).get(0);
+        scoreRoundAdvancePolicy.validateForPublish(saved, roundQuerySupport.listRoundEntries(roundId));
+        assertThat(roundQueryService.listCompetitionRounds(competitionId).get(0).getTables().get(0).getCategoryAdvanceTargets())
+                .containsExactlyInAnyOrder(groupAQuota, groupBQuota);
+        assertThat(scoreRoundAdvancePolicy.readTargets(incomplete.getId())).isEmpty();
+    }
 
     @Test
     void consecutiveAllocationSavesIncrementRevision() {

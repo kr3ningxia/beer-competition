@@ -1,5 +1,6 @@
 package com.beercompetition.service.impl.round;
 
+import com.beercompetition.judging.scoring.ScoreRoundAdvancePolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.beercompetition.common.exception.BaseException;
 import com.beercompetition.mapper.CompetitionScoreConfigMapper;
@@ -49,6 +50,7 @@ public class RoundValidationPolicy {
     private final RoundTableEntryMapper roundTableEntryMapper;
     private final RoundResultMapper roundResultMapper;
     private final RoundQuerySupport roundQuerySupport;
+    private final ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
 
     /**
      * 校验当前比赛阶段是否允许保存轮次编排。
@@ -121,7 +123,9 @@ public class RoundValidationPolicy {
                     throw new BaseException("同一轮同一评审只能分配到一张桌：" + participantPublicId);
                 }
             }
-            if (table.getTargetCount() == null || table.getTargetCount() <= 0) {
+            boolean scoreDraft = !requireComplete && RoundType.SCORE.name().equals(round.getRoundType());
+            if (table.getTargetCount() == null || table.getTargetCount() < 0
+                    || (!scoreDraft && table.getTargetCount() == 0)) {
                 throw new BaseException(table.getName() + "目标数量必须大于 0");
             }
             String targetMode = resolveTargetMode(round, table.getTargetMode());
@@ -297,6 +301,9 @@ public class RoundValidationPolicy {
             }
             boolean allowEmptyMedalSlots = RoundTargetMode.MEDALS.name().equals(table.getTargetMode());
             if (!feedbackOnlyScoreRound) {
+                if (RoundType.SCORE.name().equals(round.getRoundType())) {
+                    scoreRoundAdvancePolicy.validateForPublish(table, entries);
+                }
                 if (table.getTargetCount() == null || table.getTargetCount() <= 0
                         || (!allowEmptyMedalSlots && table.getTargetCount() > entries.size())) {
                     throw new BaseException(table.getTableName() + "目标数量不合法");

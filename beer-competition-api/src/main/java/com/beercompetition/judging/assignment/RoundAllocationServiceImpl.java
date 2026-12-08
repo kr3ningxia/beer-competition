@@ -1,5 +1,7 @@
 package com.beercompetition.judging.assignment;
 
+import com.beercompetition.judging.scoring.ScoreRoundAdvancePolicy;
+import com.beercompetition.pojo.dto.CategoryAdvanceTarget;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.beercompetition.common.exception.BaseException;
 import com.beercompetition.billing.beercoin.BeerCoinSettlementService;
@@ -87,6 +89,7 @@ public class RoundAllocationServiceImpl implements RoundAllocationService {
     private final RoundCandidateSyncService roundCandidateSyncService;
 
     private final RoundTableCategoryService roundTableCategoryService;
+    private final ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
 
     private final BeerCoinSettlementService beerCoinSettlementService;
 
@@ -139,7 +142,7 @@ public class RoundAllocationServiceImpl implements RoundAllocationService {
             RoundAllocationRequest allocation = new RoundAllocationRequest();
             allocation.setTables(request.getTables());
             roundValidationPolicy.validateAllocationRequest(round, allocation, false);
-            saveAllocationTables(competitionId, round, allocation);
+            saveAllocationTables(competition, round, allocation);
             return;
         }
 
@@ -191,7 +194,7 @@ public class RoundAllocationServiceImpl implements RoundAllocationService {
         }
 
         // 3) 全量写入新的轮次桌、桌长和酒款
-        saveAllocationTables(competitionId, round, request);
+        saveAllocationTables(competition, round, request);
         round.setAllocationRevision(normalizeAllocationRevision(round) + 1);
         competitionRoundMapper.updateById(round);
     }
@@ -207,7 +210,8 @@ public class RoundAllocationServiceImpl implements RoundAllocationService {
         return round.getAllocationRevision() == null ? 0L : round.getAllocationRevision();
     }
 
-    private void saveAllocationTables(Long competitionId, CompetitionRound round, RoundAllocationRequest request) {
+    private void saveAllocationTables(Competition competition, CompetitionRound round, RoundAllocationRequest request) {
+        Long competitionId = competition.getId();
         Map<String, JudgeAccount> captainMap = roundQuerySupport.loadJudgeByPublicIds(request.getTables().stream()
                 .map(RoundTableAllocationRequest::getCaptainPublicId)
                 .filter(StringUtils::hasText)
@@ -230,6 +234,18 @@ public class RoundAllocationServiceImpl implements RoundAllocationService {
         for (RoundTableAllocationRequest item : request.getTables()) {
             JudgeAccount captain = captainMap.get(item.getCaptainPublicId());
             Long categoryId = resolveCategoryId(item, entryMap);
+            List<CategoryAdvanceTarget> targets = safeList(item.getCategoryAdvanceTargets());
+            List<BeerEntry> assignedEntries = safeList(item.getEntryUuids()).stream()
+                    .filter(StringUtils::hasText).map(entryMap::get).toList();
+            boolean mixedScoreTable = RoundType.SCORE.name().equals(round.getRoundType())
+                    && !"FEEDBACK_ONLY".equals(competition.getCompetitionType())
+                    && assignedEntries.stream().map(BeerEntry::getCategoryId).distinct().count() > 1;
+            if (!mixedScoreTable && !targets.isEmpty()) {
+                throw new BaseException(item.getName() + "的晋级数量无效");
+            }
+            int targetCount = mixedScoreTable && item.getCategoryAdvanceTargets() != null
+                    ? scoreRoundAdvancePolicy.validateDraftTargets(item.getName(), targets, assignedEntries)
+                    : item.getTargetCount();
             RoundTable table = RoundTable.builder()
                     .competitionId(competitionId)
                     .roundId(round.getId())
@@ -237,7 +253,7 @@ public class RoundAllocationServiceImpl implements RoundAllocationService {
                     .captainJudgeId(captain == null ? null : captain.getId())
                     .categoryId(categoryId)
                     .categoryMode(resolveCategoryMode(item, entryMap))
-                    .targetCount(item.getTargetCount())
+                    .targetCount(targetCount)
                     .targetMode(roundValidationPolicy.resolveTargetMode(round, item.getTargetMode()))
                     .status(RoundStatus.DRAFT.name())
                     .sortOrder(item.getSortOrder() == null ? tableIndex : item.getSortOrder())
@@ -263,6 +279,9 @@ public class RoundAllocationServiceImpl implements RoundAllocationService {
                         .status(RoundEntryStatus.ASSIGNED.name())
                         .sortOrder(entryIndex++)
                         .build());
+            }
+            if (!targets.isEmpty()) {
+                scoreRoundAdvancePolicy.saveTargets(table.getId(), targets);
             }
             roundTableCategoryService.ensureStates(table);
             tableIndex++;

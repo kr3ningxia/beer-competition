@@ -157,7 +157,8 @@
           {{ progressLabel }} <strong>{{ progressCount }}</strong>
         </span>
       </div>
-      <div v-if="entries.length" class="entry-tools" aria-label="酒款筛选和排序">
+      <ScoreCategoryTabs :categories="groups" :active-key="activeCategoryKey" @select="selectCategory" />
+      <div v-if="visibleEntries.length" class="entry-tools" aria-label="酒款筛选和排序">
         <div class="entry-filter" role="group" aria-label="评分状态">
           <button
             v-for="option in scoreFilterOptions"
@@ -212,7 +213,6 @@
       </div>
       <section v-else-if="isScoreRoundCaptain && entries.length && !displayedEntries.length" class="empty-diagnostic">
         <h3>没有符合条件的酒款</h3>
-        <p>请切换评分状态或排序方式查看本桌酒款。</p>
       </section>
       <section v-else-if="isScoreRoundCaptain" class="empty-diagnostic">
         <h3>{{ emptyStateTitle }}</h3>
@@ -241,7 +241,7 @@
           </em>
         </button>
       </div>
-      <p v-if="entries.length && !displayedEntries.length" class="empty-note">当前筛选条件下暂无酒款。</p>
+      <p v-if="!isScoreRoundCaptain && visibleEntries.length && !displayedEntries.length" class="empty-note">当前筛选条件下暂无酒款。</p>
     </section>
     </template>
 
@@ -262,6 +262,8 @@ import { useRouter } from 'vue-router'
 import { Html5Qrcode } from 'html5-qrcode'
 import { fetchCaptainBoard, fetchCompetitions, fetchMe, fetchMyScores, fetchRoundTable } from '@/api/judge'
 import JudgeBottomNav from '@/components/JudgeBottomNav.vue'
+import ScoreCategoryTabs from '@/components/ScoreCategoryTabs.vue'
+import { useScoreRoundCategories } from '@/utils/scoreRoundCategories'
 import { isRankingTaskType, selectCurrentTask } from '@/utils/judgeTasks'
 
 const router = useRouter()
@@ -273,7 +275,13 @@ const currentRoundTable = ref(null)
 const rankingSlots = ref([])
 const scoreConfirmation = ref(null)
 const rankingConfirmation = ref(null)
-const entryListKey = computed(() => `${me.value?.id}:${current.value?.roundTableId}`)
+const { groups, activeCategoryKey, visibleEntries, selectCategory } = useScoreRoundCategories({
+  judgeId: () => me.value?.id,
+  tableId: () => current.value?.roundTableId,
+  categories: () => currentRoundTable.value?.scoreCategories,
+  entries,
+})
+const entryListKey = computed(() => `${me.value?.id}:${current.value?.roundTableId}:${activeCategoryKey.value}`)
 const entryListPreferences = computed(() => (
   entryListPreferencesByTable.get(entryListKey.value) ?? defaultEntryListPreferences
 ))
@@ -431,7 +439,7 @@ const scoreFilterOptions = [
   { value: 'unscored', label: '未打分' },
 ]
 const displayedEntries = computed(() => {
-  const filtered = entries.value.filter((entry) => (
+  const filtered = visibleEntries.value.filter((entry) => (
     scoreFilter.value === 'all'
       || (scoreFilter.value === 'scored' && entry.scored)
       || (scoreFilter.value === 'unscored' && !entry.scored)

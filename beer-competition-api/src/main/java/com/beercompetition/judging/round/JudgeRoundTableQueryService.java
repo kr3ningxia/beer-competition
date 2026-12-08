@@ -1,5 +1,6 @@
 package com.beercompetition.judging.round;
 
+import com.beercompetition.judging.scoring.ScoreRoundAdvancePolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.beercompetition.common.context.BaseContext;
 import com.beercompetition.common.exception.BaseException;
@@ -116,6 +117,7 @@ public class JudgeRoundTableQueryService {
     private final RoundValidationPolicy roundValidationPolicy;
 
     private final RoundTableCategoryService roundTableCategoryService;
+    private final ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
 
     public JudgeRoundTableVO getMyRoundTable(Long roundTableId) {
         // 1) 校验当前评审对轮次桌的访问权限和轮次可见状态
@@ -160,6 +162,8 @@ public class JudgeRoundTableQueryService {
                 .competitionType(resolveCompetitionType(competition).name())
                 .tableName(table.getTableName())
                 .targetCount(table.getTargetCount())
+                .scoreCategories(RoundType.SCORE.name().equals(round.getRoundType())
+                        ? scoreRoundAdvancePolicy.categories(table, entryById.values()) : List.of())
                 .expectedJudgeCount(resolveExpectedJudgeCount(table.getId()))
                 .targetMode(table.getTargetMode())
                 .status(table.getStatus())
@@ -680,12 +684,7 @@ public class JudgeRoundTableQueryService {
         if (isFeedbackOnlyCompetition(table.getCompetitionId())) {
             return true;
         }
-        long advancedCount = finalScoreByEntry.values().stream()
-                .filter(score -> Objects.equals(score.getAdvancedFlag(), FLAG_TRUE))
-                .count();
-        int targetCount = table.getTargetCount() == null ? 0 : table.getTargetCount();
-        // 所有酒款均已汇总，且晋级数量不超过目标即可视为可提交（允许缺额）。
-        return advancedCount <= targetCount;
+        return scoreRoundAdvancePolicy.quotaIssue(table, tableEntries, finalScoreByEntry) == null;
     }
 
     private List<RankingResultItemRequest> readRankingDraft(String rankingsJson) {

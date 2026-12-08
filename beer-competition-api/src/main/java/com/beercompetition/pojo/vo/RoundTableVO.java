@@ -1,5 +1,6 @@
 package com.beercompetition.pojo.vo;
 
+import com.beercompetition.pojo.dto.CategoryAdvanceTarget;
 import lombok.Builder;
 import lombok.Data;
 
@@ -9,6 +10,8 @@ import java.util.List;
 @Data
 @Builder
 public class RoundTableVO {
+
+    private List<CategoryAdvanceTarget> categoryAdvanceTargets;
 
     private Long id;
     private String name;

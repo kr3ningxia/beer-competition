@@ -9,6 +9,8 @@ import java.util.List;
 @Builder
 public class JudgeRoundTableVO {
 
+    private List<ScoreRoundCategoryVO> scoreCategories;
+
     private Long roundTableId;
     private Long roundId;
     private String roundName;

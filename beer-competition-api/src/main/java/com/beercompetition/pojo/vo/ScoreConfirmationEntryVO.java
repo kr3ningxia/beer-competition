@@ -9,6 +9,8 @@ import java.math.BigDecimal;
 @Builder
 public class ScoreConfirmationEntryVO {
 
+    private Long categoryId;
+
     private Long beerEntryId;
     private String uuid;
     private String shortCode;

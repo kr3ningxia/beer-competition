@@ -1,5 +1,6 @@
 package com.beercompetition.judging.round;
 
+import com.beercompetition.judging.scoring.ScoreRoundAdvancePolicy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.beercompetition.common.context.BaseContext;
@@ -35,6 +36,7 @@ import com.beercompetition.service.impl.round.RoundQuerySupport;
 import com.beercompetition.judging.assignment.RoundCandidateSyncService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -71,6 +73,7 @@ public class JudgeRoundTaskServiceImpl implements JudgeRoundTaskService {
     private final RoundTableConfirmationMapper roundTableConfirmationMapper;
 
     private final RoundQuerySupport roundQuerySupport;
+    private final ScoreRoundAdvancePolicy scoreRoundAdvancePolicy;
 
     private final JudgeRoundTableQueryService judgeRoundTableQueryService;
 
@@ -98,16 +101,14 @@ public class JudgeRoundTaskServiceImpl implements JudgeRoundTaskService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void submitScoreRoundTable(Long roundTableId) {
         // 1) 查询评分桌并校验桌长权限
         Long judgeId = BaseContext.getCurrentId();
         roundQuerySupport.requireActiveJudge(judgeId);
         RoundTable table = roundQuerySupport.requireRoundTable(roundTableId);
-        CompetitionRound round = competitionRoundMapper.selectById(table.getRoundId());
-        if (round == null) {
-            throw new ResourceNotFoundException("轮次不存在");
-        }
+        CompetitionRound round = roundQuerySupport.requireRoundForUpdate(table.getCompetitionId(), table.getRoundId());
+        table = roundTableMapper.selectByIdForUpdate(roundTableId);
         if (!RoundType.SCORE.name().equals(round.getRoundType()) || !RoundStatus.PUBLISHED.name().equals(round.getStatus())) {
             throw new BaseException("当前轮次不能提交本桌结果");
         }
@@ -317,14 +318,7 @@ public class JudgeRoundTaskServiceImpl implements JudgeRoundTaskService {
         if (isFeedbackOnlyCompetition(table.getCompetitionId())) {
             return;
         }
-        long advancedCount = finalScoreByEntry.values().stream()
-                .filter(score -> Objects.equals(score.getAdvancedFlag(), FLAG_TRUE))
-                .count();
-        int targetCount = table.getTargetCount() == null ? 0 : table.getTargetCount();
-        // 允许实际晋级少于目标数量（缺额），但不能超过。
-        if (advancedCount > targetCount) {
-            throw new BaseException("晋级数量不能超过目标数量 " + targetCount);
-        }
+        scoreRoundAdvancePolicy.validateQuota(table, tableEntries, finalScoreByEntry);
     }
 
     private void validateScoreRoundTableConfirmations(RoundTable table) {
