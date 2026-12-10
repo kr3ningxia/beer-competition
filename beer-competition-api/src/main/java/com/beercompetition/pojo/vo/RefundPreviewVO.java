@@ -4,6 +4,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Data
 @Builder
@@ -18,4 +19,8 @@ public class RefundPreviewVO {
     private Boolean tierPricingActive;
     private BigDecimal totalAmountBeforeRefund;
     private BigDecimal totalAmountAfterRefund;
+    private List<RelatedGift> relatedGifts;
+
+    public record RelatedGift(Long id, String name) {
+    }
 }

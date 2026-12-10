@@ -28,9 +28,11 @@ import com.beercompetition.pojo.vo.CompetitionVO;
 import com.beercompetition.common.context.BaseContext;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.beercompetition.registration.payment.RegistrationPromotion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
@@ -98,10 +100,24 @@ public class CompetitionCommandServiceImpl implements CompetitionCommandService 
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public CompetitionDetailVO updateBaseInfo(Long id, CompetitionBaseInfoUpdateRequest request) {
         // 1) 参数规范化与阶段权限校验
-        Competition competition = getCompetitionOrThrow(id);
+        competitionAccessService.requireCompetitionAccess(id);
+        Competition competition = competitionMapper.selectOne(new LambdaQueryWrapper<Competition>()
+                .eq(Competition::getId, id).last("FOR UPDATE"));
+        if (competition == null) {
+            throw new ResourceNotFoundException("赛事不存在");
+        }
+        if (request.getFirstEntryFree() == null) {
+            request.setFirstEntryFree(Integer.valueOf(1).equals(competition.getFirstEntryFree()));
+        }
+        if (request.getBuyQuantity() == null && request.getGiftQuantity() == null) {
+            request.setBuyQuantity(competition.getBuyQuantity());
+            request.setGiftQuantity(competition.getGiftQuantity());
+        }
+        RegistrationPromotion.validate(request.getFirstEntryFree(), request.getBuyQuantity(),
+                request.getGiftQuantity(), request.getTierPricingEnabled(), request.getEntryFee());
         validateEarlyBirdConfig(request.getEarlyBirdFee(), request.getEarlyBirdDeadline(),
                 request.getEntryFee(), request.getRegistrationStart(), request.getRegistrationDeadline());
         competitionCreationService.validateFeeTiers(request.getTierPricingEnabled(), request.getFeeTiers(), request.getEntryFee());
@@ -122,6 +138,9 @@ public class CompetitionCommandServiceImpl implements CompetitionCommandService 
         competition.setEarlyBirdFee(request.getEarlyBirdFee());
         competition.setEarlyBirdDeadline(request.getEarlyBirdDeadline());
         competition.setTierPricingEnabled(Boolean.TRUE.equals(request.getTierPricingEnabled()) ? 1 : 0);
+        competition.setFirstEntryFree(Boolean.TRUE.equals(request.getFirstEntryFree()) ? 1 : 0);
+        competition.setBuyQuantity(request.getBuyQuantity() == null ? 0 : request.getBuyQuantity());
+        competition.setGiftQuantity(request.getGiftQuantity() == null ? 0 : request.getGiftQuantity());
         competition.setDescription(normalizeRequired(request.getDescription(), "赛事简介不能为空"));
         competition.setRulesUrl(normalizeRulesUrl(request.getRulesUrl()));
         applyBaseInfoLogistics(competition, request);
@@ -324,7 +343,10 @@ public class CompetitionCommandServiceImpl implements CompetitionCommandService 
     }
 
     private boolean pricingChanged(Competition competition, CompetitionBaseInfoUpdateRequest request) {
-        if (!compareBigDecimal(competition.getEntryFee(), request.getEntryFee())
+        if (Integer.valueOf(1).equals(competition.getFirstEntryFree()) != Boolean.TRUE.equals(request.getFirstEntryFree())
+                || RegistrationPromotion.quantity(competition.getBuyQuantity()) != RegistrationPromotion.quantity(request.getBuyQuantity())
+                || RegistrationPromotion.quantity(competition.getGiftQuantity()) != RegistrationPromotion.quantity(request.getGiftQuantity())
+                || !compareBigDecimal(competition.getEntryFee(), request.getEntryFee())
                 || !compareBigDecimal(competition.getEarlyBirdFee(), request.getEarlyBirdFee())
                 || !Objects.equals(competition.getEarlyBirdDeadline(), request.getEarlyBirdDeadline())
                 || !Objects.equals(Integer.valueOf(1).equals(competition.getTierPricingEnabled()), Boolean.TRUE.equals(request.getTierPricingEnabled()))) {

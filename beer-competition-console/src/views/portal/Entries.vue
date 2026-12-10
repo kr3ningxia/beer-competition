@@ -170,7 +170,7 @@
             >
               修改报名资料
             </button>
-            <button v-if="selectedEntry.canRequestRefund" type="button" @click="submitRefundRequest(selectedEntry)">申请退款</button>
+            <button v-if="selectedEntry.canRequestRefund" type="button" @click="submitRefundRequest(selectedEntry)">{{ Number(selectedEntry.payment?.amount) === 0 ? '申请退赛' : '申请退款' }}</button>
             <button v-if="selectedEntry.canCancel" type="button" @click="cancelEntryAction(selectedEntry)">取消报名</button>
             <RouterLink :to="`/portal/events/${selectedEntry.competitionId}`">赛事详情</RouterLink>
             <RouterLink
@@ -311,7 +311,7 @@
 
     <el-dialog
       v-model="refundDialogVisible"
-      title="申请退款"
+      :title="refundPreview && Number(refundPreview.refundAmount) === 0 ? '申请退赛' : '申请退款'"
       width="520px"
       class="refund-confirm-dialog"
       align-center
@@ -319,10 +319,11 @@
     >
       <div class="refund-confirm-body">
         <div v-if="refundPreview" class="refund-preview-summary">
-          <p>退款前累计 {{ refundPreview.activeEntryCountBefore }} 款，退款后剩余 {{ refundPreview.activeEntryCountAfter }} 款</p>
+          <p v-if="refundTierActive">退款前累计 {{ refundPreview.activeEntryCountBefore }} 款，退款后剩余 {{ refundPreview.activeEntryCountAfter }} 款</p>
+          <p v-if="refundPreview.relatedGifts?.length" class="refund-related-gifts">同时取消赠送酒款 {{ refundPreview.relatedGifts.map((gift) => gift.name).join('、') }}</p>
           <p>本次退款金额：<strong>{{ formatCurrency(refundPreview.refundAmount) }}</strong></p>
           <p v-if="refundTierActive" class="refund-pricing-note">计价说明：按当前累计档位的单价退还</p>
-          <el-popover placement="bottom-end" :width="360" trigger="click" popper-class="refund-rules-popper">
+          <el-popover v-if="Number(refundPreview.refundAmount) > 0" placement="bottom-end" :width="360" trigger="click" popper-class="refund-rules-popper">
             <template #reference>
               <button class="refund-hint-marker" type="button" aria-label="查看退款说明">?</button>
             </template>
@@ -349,7 +350,7 @@
       </div>
       <template #footer>
         <div class="refund-dialog-actions">
-          <el-button class="refund-cancel-button" :disabled="refunding" @click="refundDialogVisible = false">暂不退款</el-button>
+          <el-button class="refund-cancel-button" :disabled="refunding" @click="refundDialogVisible = false">返回</el-button>
           <el-button
             class="refund-edit-button"
             :disabled="refunding || !pendingRefundEntry?.canUpdateInfo"
@@ -357,7 +358,7 @@
           >
             修改酒款信息
           </el-button>
-          <el-button class="refund-confirm-button" :loading="refunding" @click="confirmRefundRequest">{{ refundSubmitLabel }}</el-button>
+          <el-button class="refund-confirm-button" :loading="refunding" :disabled="!refundPreview" @click="confirmRefundRequest">{{ refundSubmitLabel }}</el-button>
         </div>
       </template>
     </el-dialog>
@@ -377,6 +378,7 @@ import {
   fetchPortalEntryRefundPreview,
   updatePortalEntry,
   cancelPortalEntry,
+  fetchPortalEntryCancelPreview,
 } from '@/api/portal'
 import { formatAbvValue, formatAbvWithUnit, isValidAbvInput, normalizeAbvInput } from '@/utils/formatters'
 import { canSubmitEntry, entryPayAmount, entryPrimaryAction, entryResultPath, entryStatusMeta, isEntryRefundActive, isEntryRefunded, isEntryResultPublished } from './portalViewModels'
@@ -417,7 +419,10 @@ const currencyFormatter = new Intl.NumberFormat('zh-CN', {
 const statusOptions = Object.entries(entryStatusMeta).map(([value, meta]) => ({ value, label: meta.label }))
 const isManualReviewRefund = computed(() => pendingRefundEntry.value?.refundApprovalMode === 'MANUAL_REVIEW')
 const refundTierActive = computed(() => Boolean(refundPreview.value?.tierPricingActive))
-const refundSubmitLabel = computed(() => (isManualReviewRefund.value ? '提交退款申请' : '确认退款'))
+const refundSubmitLabel = computed(() => {
+  if (refundPreview.value && Number(refundPreview.value.refundAmount) === 0) return '确认退赛'
+  return isManualReviewRefund.value ? '提交退款申请' : '确认退款'
+})
 const refundTierRuleText = computed(() => {
   const preview = refundPreview.value
   if (!preview?.tierPricingActive) return ''
@@ -580,29 +585,38 @@ function handleMoreCommand(command, entry) {
 }
 
 async function cancelEntryAction(entry) {
-  const detail = selectedEntry.value?.id === entry.id ? selectedEntry.value : entry
-  const memberCount = Number(detail?.payment?.paymentOrderMemberCount || 1)
-  const payable = Number(detail?.payment?.paymentOrderAmount || 0)
-  const ownAmount = Number(detail?.payment?.amount || 0)
-  const remaining = Math.max(memberCount - 1, 0)
-  const copy = remaining > 0
-    ? `本次只取消「${entry.name}」这一款。其余 ${remaining} 款仍待支付，整单应付会调整为 ${formatCurrency(Math.max(payable - ownAmount, 0))}，原支付二维码将失效。`
-    : '取消后本次报名将关闭；需要参赛时需重新报名。'
+  let preview
+  try {
+    preview = await fetchPortalEntryCancelPreview(entry.id)
+  } catch (error) {
+    ElMessage.warning(error?.message || '无法获取订单金额，请稍后重试')
+    return
+  }
+  const remaining = preview.remainingCount
+  const free = remaining > 0 && Number(preview.remainingAmount) === 0
+  const copy = free
+    ? `取消「${entry.name}」后，剩余 ${remaining} 款免付并确认报名。`
+    : remaining > 0
+      ? `取消「${entry.name}」后，剩余 ${remaining} 款，整单应付 ${formatCurrency(preview.remainingAmount)}。原支付码将失效。`
+      : '取消后本次报名将关闭。'
   try {
     await ElMessageBox.confirm(copy, '确认取消报名？', {
       confirmButtonText: '确认取消',
-      cancelButtonText: '再想想',
+      cancelButtonText: '返回',
       type: 'warning',
+      customClass: 'entry-action-dialog',
     })
   } catch {
     return
   }
   try {
-    const updated = await cancelPortalEntry(entry.id)
+    const updated = await cancelPortalEntry(entry.id, preview.remainingAmount)
     entries.value = await fetchPortalEntries()
     if (selectedEntry.value?.id === entry.id) selectedEntry.value = updated
     const left = Number(updated?.payment?.paymentOrderMemberCount || 0)
-    if (left > 0) {
+    if (left > 0 && updated?.payment?.paymentOrderStatus === 'PAID') {
+      ElMessage.success('已取消该酒款，其余免付酒款已确认报名')
+    } else if (left > 0) {
       ElMessage.success(`已取消报名；整单剩余 ${left} 款待支付，应付 ${formatCurrency(updated?.payment?.paymentOrderAmount)}`)
     } else {
       ElMessage.success('已取消报名，本次报名已关闭')
@@ -813,9 +827,15 @@ async function confirmRefundRequest() {
   refunding.value = true
   try {
     const reason = refundForm.reason.trim() || DEFAULT_REFUND_REASON
-    const detail = await requestPortalEntryRefund(entry.id, { reason })
+    const detail = await requestPortalEntryRefund(entry.id, {
+      reason,
+      relatedGiftEntryIds: (refundPreview.value?.relatedGifts || []).map((gift) => gift.id),
+      expectedRefundAmount: refundPreview.value?.refundAmount,
+    })
     refundDialogVisible.value = false
-    ElMessage.success(refundSuccessText(entry))
+    ElMessage.success(Number(refundPreview.value?.refundAmount) === 0
+      ? (entry.refundApprovalMode === 'MANUAL_REVIEW' ? '退赛申请已提交，等待主办方审核' : '退赛申请已提交')
+      : refundSuccessText(entry))
     entries.value = await fetchPortalEntries()
     if (selectedEntry.value?.id === entry.id) selectedEntry.value = detail
   } catch (error) {
@@ -864,6 +884,8 @@ watch(drawerVisible, (visible) => {
   if (!visible) clearEntryQuery()
 })
 </script>
+
+<style scoped src="./entryActionDialog.css"></style>
 
 <style scoped>
 .entries-page {
@@ -1382,7 +1404,9 @@ dd {
   font-weight: 900;
 }
 
-.refund-confirm-dialog :deep(.el-dialog) {
+:global(.refund-confirm-dialog.el-dialog) {
+  --el-color-primary: #b87517;
+  --el-color-primary-light-5: #e8bc6b;
   background: #fffaf0;
   border-radius: 8px;
 }
@@ -1416,6 +1440,11 @@ dd {
 
 .refund-preview-summary p {
   margin: 0;
+}
+
+.refund-related-gifts {
+  color: #66513e;
+  overflow-wrap: anywhere;
 }
 
 .refund-preview-summary strong {
@@ -1502,23 +1531,32 @@ dd {
   gap: 10px;
 }
 
-.refund-cancel-button {
-  color: #2b1d10;
-  background: #e1a23d;
-  border-color: #d69328;
+.refund-confirm-button {
+  --el-button-text-color: #2b1d10;
+  --el-button-bg-color: #e1a23d;
+  --el-button-border-color: #d69328;
+  --el-button-hover-text-color: #2b1d10;
+  --el-button-hover-bg-color: #edb556;
+  --el-button-hover-border-color: #d69328;
+  --el-button-active-text-color: #2b1d10;
+  --el-button-active-bg-color: #d69328;
+  --el-button-active-border-color: #c48218;
+  --el-button-disabled-text-color: #75634e;
+  --el-button-disabled-bg-color: #f1e4cc;
+  --el-button-disabled-border-color: #e5d4b6;
   font-weight: 900;
 }
 
-.refund-edit-button,
-.refund-confirm-button {
-  color: #8b7b67;
+.refund-cancel-button,
+.refund-edit-button {
+  color: #6f6252;
   background: rgba(255, 253, 248, 0.72);
   border-color: rgba(87, 58, 26, 0.12);
   font-weight: 900;
 }
 
-.refund-confirm-button:hover,
-.refund-confirm-button:focus {
+.refund-cancel-button:enabled:hover,
+.refund-edit-button:enabled:hover {
   color: #6f6252;
   background: #fffdf8;
   border-color: rgba(87, 58, 26, 0.18);

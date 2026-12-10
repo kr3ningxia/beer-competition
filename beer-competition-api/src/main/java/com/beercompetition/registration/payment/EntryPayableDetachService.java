@@ -5,6 +5,9 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.beercompetition.common.context.BaseContext;
 import com.beercompetition.common.exception.BaseException;
 import com.beercompetition.mapper.AdminOperationLogMapper;
+import com.beercompetition.mapper.CompetitionMapper;
+import com.beercompetition.pojo.po.Competition;
+import com.beercompetition.service.BatchPaymentService;
 import com.beercompetition.mapper.EntryPaymentMapper;
 import com.beercompetition.mapper.PaymentOrderItemMapper;
 import com.beercompetition.mapper.PaymentOrderMapper;
@@ -28,7 +31,9 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -63,9 +68,26 @@ public class EntryPayableDetachService {
     private final WechatPayProperties wechatPayProperties;
 
     private final ObjectMapper objectMapper;
+    private final CompetitionMapper competitionMapper;
+    private final BatchPaymentService batchPaymentService;
+
+    public CancelPreview preview(BeerEntry entry, EntryPayment payment) {
+        if (payment == null || payment.getPaymentOrderId() == null) {
+            return new CancelPreview(0, BigDecimal.ZERO);
+        }
+        List<PaymentOrderItem> items = listItems(payment.getPaymentOrderId());
+        List<Adjustment> adjustments = adjustmentPlan(entry, payment, items, false);
+        return new CancelPreview(adjustments.size(), adjustedAmount(adjustments));
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public DetachResult detach(BeerEntry entry, EntryPayment payment, String reason, String logAction) {
+        return detach(entry, payment, reason, logAction, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public DetachResult detach(BeerEntry entry, EntryPayment payment, String reason, String logAction,
+                               BigDecimal expectedRemainingAmount) {
         if (payment == null) {
             return DetachResult.standalone();
         }
@@ -80,9 +102,14 @@ public class EntryPayableDetachService {
             markPaymentCanceled(payment, reason);
             return DetachResult.standalone();
         }
-        List<PaymentOrderItem> items = listItems(order.getId());
+        List<PaymentOrderItem> items = paymentOrderItemMapper.selectList(new LambdaQueryWrapper<PaymentOrderItem>()
+                .eq(PaymentOrderItem::getPaymentOrderId, order.getId())
+                .orderByAsc(PaymentOrderItem::getId).last("FOR UPDATE"));
+        payment = entryPaymentMapper.selectOne(new LambdaQueryWrapper<EntryPayment>()
+                .eq(EntryPayment::getId, payment.getId()).last("FOR UPDATE"));
+        Long entryPaymentId = payment.getId();
         PaymentOrderItem currentItem = items.stream()
-                .filter(item -> Objects.equals(item.getEntryPaymentId(), payment.getId()))
+                .filter(item -> Objects.equals(item.getEntryPaymentId(), entryPaymentId))
                 .findFirst()
                 .orElse(null);
         if (currentItem == null) {
@@ -109,25 +136,31 @@ public class EntryPayableDetachService {
         }
 
         assertOrderDetachable(order);
+        List<Adjustment> adjustments = adjustmentPlan(entry, payment, items, true);
+        BigDecimal remainingAmount = adjustedAmount(adjustments);
+        if (expectedRemainingAmount != null && remainingAmount.compareTo(expectedRemainingAmount) != 0) {
+            throw new BaseException("订单金额已变化，请重新确认取消报名");
+        }
         closeWechatPaymentIfNeeded(order);
 
-        // 3) 取消当前明细并按剩余明细重算金额
+        // 3) 取消当前明细，按锁定价格重新分配剩余酒款的优惠。
         cancelItemAndPayment(currentItem, payment, reason);
-        List<PaymentOrderItem> remainingItems = items.stream()
-                .filter(item -> !Objects.equals(item.getId(), currentItem.getId()))
-                .filter(item -> !EntryPaymentStatus.CANCELED.name().equals(item.getStatus()))
-                .toList();
-        BigDecimal remainingAmount = sumAmount(remainingItems);
+        List<PaymentOrderItem> remainingItems = adjustments.stream().map(this::applyAdjustment).toList();
         order.setAmount(remainingAmount);
         clearPaymentChannel(order, remainingItems.isEmpty());
         if (remainingItems.isEmpty()) {
             order.setStatus(PaymentOrderStatus.CANCELED.name());
             order.setWechatTradeStateDesc("订单已取消");
+        } else if (remainingAmount.signum() == 0) {
+            order.setStatus(PaymentOrderStatus.UNPAID.name());
         }
         paymentOrderMapper.updateById(order);
 
         // 4) 同步批次口径并记录金额调整
         refreshBatch(order, remainingItems);
+        if (!remainingItems.isEmpty() && remainingAmount.signum() == 0) {
+            batchPaymentService.confirmZeroAmountOrder(order.getId());
+        }
         writeAdjustLog(entry, order, previousAmount, remainingAmount, remainingItems.size(), reason, logAction);
         return new DetachResult(true, remainingItems.isEmpty(), remainingItems.size(),
                 remainingAmount, previousAmount, !sameAmount(previousAmount, remainingAmount));
@@ -156,6 +189,69 @@ public class EntryPayableDetachService {
         refreshBatch(order, items.stream()
                 .filter(item -> !EntryPaymentStatus.CANCELED.name().equals(item.getStatus()))
                 .toList());
+    }
+
+    private List<Adjustment> adjustmentPlan(BeerEntry entry, EntryPayment removed, List<PaymentOrderItem> items,
+                                            boolean lockPayments) {
+        List<PaymentOrderItem> remaining = items.stream()
+                .filter(item -> !Objects.equals(item.getEntryPaymentId(), removed.getId()))
+                .filter(item -> !EntryPaymentStatus.CANCELED.name().equals(item.getStatus()))
+                .toList();
+        Competition competition = competitionMapper.selectById(entry.getCompetitionId());
+        RegistrationPromotion promotion = RegistrationPromotion.of(competition);
+        if (remaining.isEmpty() || (promotion.buyQuantity() == 0 && !Integer.valueOf(1).equals(competition.getFirstEntryFree()))) {
+            return remaining.stream().map(item -> new Adjustment(item, null, item.getAmount(), null, 0)).toList();
+        }
+
+        List<Long> paymentIds = remaining.stream().map(PaymentOrderItem::getEntryPaymentId).toList();
+        Map<Long, EntryPayment> payments = new LinkedHashMap<>();
+        List<EntryPayment> storedPayments = entryPaymentMapper.selectList(new LambdaQueryWrapper<EntryPayment>()
+                .in(EntryPayment::getId, paymentIds).orderByAsc(EntryPayment::getId).last(lockPayments, "FOR UPDATE"));
+        storedPayments.forEach(payment -> payments.put(payment.getId(), payment));
+        boolean firstFree = RegistrationPromotion.FIRST_ENTRY.equals(removed.getPromotionType())
+                || storedPayments.stream().anyMatch(p -> RegistrationPromotion.FIRST_ENTRY.equals(p.getPromotionType()));
+        int firstCount = firstFree ? 1 : 0;
+        List<Adjustment> changes = new ArrayList<>();
+        for (int i = 0; i < remaining.size(); i++) {
+            PaymentOrderItem item = remaining.get(i);
+            EntryPayment payment = payments.get(item.getEntryPaymentId());
+            if (payment == null) {
+                throw new BaseException("订单酒款缺少付款记录");
+            }
+            BigDecimal base = item.getPricingBaseAmount() == null ? item.getAmount() : item.getPricingBaseAmount();
+            BigDecimal rate = item.getDiscountRate() == null ? BigDecimal.ONE : item.getDiscountRate();
+            BigDecimal amount = base.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+            int group = base.signum() > 0 ? promotion.group(i - firstCount, remaining.size() - firstCount) : 0;
+            String type = i < firstCount ? RegistrationPromotion.FIRST_ENTRY
+                    : promotion.isGift(i - firstCount, group) ? RegistrationPromotion.BATCH_GIFT : RegistrationPromotion.NONE;
+            changes.add(new Adjustment(item, payment, RegistrationPromotion.NONE.equals(type) ? amount : BigDecimal.ZERO,
+                    type, group));
+        }
+        return changes;
+    }
+
+    private BigDecimal adjustedAmount(List<Adjustment> adjustments) {
+        return adjustments.stream().map(Adjustment::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private PaymentOrderItem applyAdjustment(Adjustment change) {
+        PaymentOrderItem item = change.item();
+        if (change.payment() != null) {
+            EntryPayment payment = change.payment();
+            payment.setAmount(change.amount());
+            payment.setPromotionType(change.type());
+            payment.setPromotionGroup(change.group());
+            entryPaymentMapper.updateById(payment);
+            item.setAmount(change.amount());
+            paymentOrderItemMapper.updateById(item);
+        }
+        return item;
+    }
+
+    private record Adjustment(PaymentOrderItem item, EntryPayment payment, BigDecimal amount, String type, int group) {
+    }
+
+    public record CancelPreview(int remainingCount, BigDecimal remainingAmount) {
     }
 
     private void assertOrderDetachable(PaymentOrder order) {

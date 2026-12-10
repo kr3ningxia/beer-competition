@@ -2,7 +2,7 @@
   <div class="batch-payment-page">
     <header class="payment-heading brewer-card">
       <div>
-        <h1>{{ paid ? '报名已完成' : canceled ? '报名已取消' : refunded ? '订单已退款' : bankPending ? '等待到账确认' : '完成统一付款' }}</h1>
+        <h1>{{ paid ? '报名已完成' : canceled ? '报名已取消' : refunded ? (orderStatus === 'REFUNDED' ? '本批报名已取消' : '本批部分酒款已退赛') : bankPending ? '等待到账确认' : '完成统一付款' }}</h1>
         <p v-if="batch">
           {{ batch.competitionName }}
           <span v-if="paymentContactText" class="payment-contact">· {{ paymentContactLabel }} {{ paymentContactText }}</span>
@@ -17,7 +17,7 @@
           <div v-if="paid" class="success-panel">
             <el-icon><CircleCheckFilled /></el-icon>
             <div>
-              <span>付款成功</span>
+              <span v-if="Number(batch.totalAmount) > 0">付款成功</span>
               <h2>{{ batch.entryCount }} 款酒已完成报名</h2>
               <p v-if="!autoRedirectCancelled">{{ redirectSeconds }} 秒后前往下载标签并填写送样信息</p>
               <p v-else>已取消自动跳转，可随时前往办理送样</p>
@@ -218,7 +218,7 @@
             <div v-for="(entry, index) in batch.entries" :key="entry.id">
               <span>{{ String(index + 1).padStart(2, '0') }}</span>
               <span><strong>{{ entry.name }}</strong><small>{{ entry.categoryName }} · {{ entry.style }}</small></span>
-              <b>{{ formatCurrency(entry.payment?.amount) }}</b>
+              <b>{{ entry.payment?.promotionType === 'FIRST_ENTRY' ? '首款免费' : entry.payment?.promotionType === 'BATCH_GIFT' ? '赠送' : formatCurrency(entry.payment?.amount) }}</b>
             </div>
           </div>
           <div class="order-total"><span>合计</span><strong>{{ formatCurrency(batch.totalAmount) }}</strong></div>

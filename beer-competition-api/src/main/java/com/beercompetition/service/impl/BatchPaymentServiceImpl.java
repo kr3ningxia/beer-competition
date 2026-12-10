@@ -475,6 +475,16 @@ public class BatchPaymentServiceImpl implements BatchPaymentService {
         updateItemPayments(orderId, EntryPaymentStatus.UNPAID.name(), EntryPayMethod.MANUAL.name(), null);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmZeroAmountOrder(Long orderId) {
+        PaymentOrder order = requireOrderForUpdate(orderId);
+        if (!PaymentOrderStatus.UNPAID.name().equals(order.getStatus()) || order.getAmount().signum() != 0) {
+            throw new BaseException("订单不能免付确认");
+        }
+        applyPaymentSuccess(order, EntryPayMethod.MANUAL.name(), null, BigDecimal.ZERO, LocalDateTime.now(), null);
+    }
+
     private void applyPaymentSuccess(PaymentOrder order, String payMethod, String transactionId,
                                      BigDecimal paidAmount, LocalDateTime paidTime, String rawJson) {
         order.setStatus(PaymentOrderStatus.PAID.name());

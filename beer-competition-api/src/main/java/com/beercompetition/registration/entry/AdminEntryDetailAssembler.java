@@ -283,6 +283,7 @@ public class AdminEntryDetailAssembler {
                 .status(payment == null ? EntryPaymentStatus.UNPAID.name() : payment.getStatus())
                 .payMethod(resolvePayMethod(payment == null ? null : payment.getPayMethod()))
                 .amount(payment == null ? competition == null ? null : competition.getEntryFee() : payment.getAmount())
+                .promotionType(payment == null ? null : payment.getPromotionType())
                 .outTradeNo(payment == null ? null : payment.getOutTradeNo())
                 .wechatTransactionId(payment == null ? null : payment.getWechatTransactionId())
                 .bankTransferId(payment == null ? null : payment.getBankTransferId())

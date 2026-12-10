@@ -370,6 +370,7 @@ public class AuthServiceImpl implements AuthService {
                 JudgeAccountStatus status = JudgeAccountStatus.of(account.getStatus());
                 CurrentJudgeContext context = findCurrentJudgeContext(account.getId());
                 yield CurrentUserResponse.builder()
+                        .userId(account.getId())
                         .role(role.name())
                         .displayName(resolveJudgeDisplayName(account))
                         .phone(piiService.decrypt(account.getPhoneEnc()))

@@ -649,16 +649,10 @@
                 </option>
               </select>
             </label>
-            <button
-              v-if="showGroupAdvanceTargets(table)"
-              class="inline-target compact-target"
-              type="button"
-              :aria-expanded="expandedAdvanceTableName === table.name"
-              @click.stop="expandedAdvanceTableName = expandedAdvanceTableName === table.name ? null : table.name"
-            >
-              <span>晋级数量</span>
-              <strong>{{ table.categoryAdvanceTargets?.length ? table.targetCount : '—' }}</strong>
-            </button>
+            <div v-if="showGroupAdvanceTargets(table)" class="category-target-total">
+              <span>晋级合计</span>
+              <strong>{{ table.categoryAdvanceTargets?.length ? table.targetCount + ' 款' : '—' }}</strong>
+            </div>
             <label v-else-if="!isFeedbackOnlyScoreRound" class="inline-target compact-target" @click.stop>
               <span class="target-label">
                 <span>{{ getTargetCountLabel(table) }}</span>
@@ -685,24 +679,33 @@
               />
             </label>
           </div>
-          <div v-if="showGroupAdvanceTargets(table) && expandedAdvanceTableName === table.name" class="category-targets" @click.stop>
-            <small v-if="!table.categoryAdvanceTargets?.length && table.targetCount > 0">原名额 {{ table.targetCount }} 款</small>
+          <div v-if="showGroupAdvanceTargets(table)" class="category-targets" @click.stop>
             <label v-for="group in getScoreTableGroups(table)" :key="group.categoryId ?? 'unassigned'" class="category-target-row">
-              <span>{{ group.categoryName }}</span>
-              <small>{{ group.entryCount }} 款</small>
-              <input
-                v-if="group.categoryId != null"
-                type="number"
-                min="0"
-                step="1"
-                :max="group.entryCount"
-                :value="group.targetCount ?? ''"
-                :aria-label="group.categoryName + '晋级数量'"
-                :aria-invalid="currentRound?.status === 'DRAFT' && (group.targetCount == null || group.targetCount > group.entryCount)"
-                :disabled="currentRound?.status !== 'DRAFT'"
-                @change="$emit('updateCategoryTarget', table.id, group.categoryId, $event.target.value)"
-              />
+              <span class="category-target-group">
+                <strong>{{ group.categoryName }}</strong>
+                <small>本组 {{ group.entryCount }} 款</small>
+              </span>
+              <span class="category-target-value">
+                <span>晋级</span>
+                <input
+                  v-if="currentRound?.status === 'DRAFT' && group.categoryId != null"
+                  type="number"
+                  min="0"
+                  step="1"
+                  :max="group.entryCount"
+                  :value="group.targetCount ?? ''"
+                  placeholder="未填"
+                  :aria-label="group.categoryName + '晋级数量'"
+                  :aria-invalid="group.targetCount == null || group.targetCount > group.entryCount"
+                  @change="commitCategoryTarget(table, group, $event.target)"
+                  @keydown.enter.prevent="$event.target.blur()"
+                />
+                <strong v-else>{{ group.targetCount == null ? '—' : group.targetCount + ' 款' }}</strong>
+              </span>
             </label>
+            <small v-if="!table.categoryAdvanceTargets?.length && table.targetCount > 0" class="category-target-previous">
+              原桌级名额 {{ table.targetCount }} 款
+            </small>
           </div>
           <div class="entry-list">
             <article
@@ -1061,11 +1064,18 @@ function commitRoundTableName(table, value) {
   emit('updateRoundTableName', table.id, value.trim(), { commit: true })
 }
 
-const expandedAdvanceTableName = ref(null)
 function showGroupAdvanceTargets(table) {
   return props.currentRound?.type === 'SCORE' && !isFeedbackOnlyScoreRound.value
     && (table.categoryAdvanceTargets?.length > 0
       || (props.currentRound.status === 'DRAFT' && props.getScoreTableGroups(table).length > 1))
+}
+
+function commitCategoryTarget(table, group, input) {
+  if (input.validity.badInput || input.validity.rangeUnderflow || input.validity.stepMismatch) {
+    input.value = group.targetCount ?? ''
+    return
+  }
+  emit('updateCategoryTarget', table.id, group.categoryId, input.value)
 }
 
 const selectedRankingRole = ref(null)
@@ -2662,29 +2672,80 @@ p {
   text-align: center;
 }
 
+.category-target-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding-inline: 4px;
+  color: #a9bac2;
+  font-size: 13px;
+}
+
+.category-target-total strong,
+.category-target-value strong {
+  color: #e0b84a;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .category-targets {
   display: grid;
-  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr));
+  gap: 8px;
   margin: 0 0 8px;
 }
 
 .category-target-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 68px;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 8px;
   border: 1px solid var(--line, #2a323b);
   border-radius: 8px;
 }
 
+.category-target-group {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.category-target-group small,
+.category-target-value > span,
+.category-target-previous {
+  color: #a9bac2;
+  font-size: 12px;
+}
+
+.category-target-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.category-target-previous {
+  grid-column: 1 / -1;
+}
+
 .category-target-row input {
-  min-width: 0;
-  padding: 4px 6px;
-  color: inherit;
-  background: transparent;
+  box-sizing: border-box;
+  width: 54px;
+  min-height: 32px;
+  padding: 4px 5px;
+  color: #f2e5b9;
+  background: #101719;
   border: 1px solid var(--line, #2a323b);
   border-radius: 6px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.category-target-row input:focus-visible {
+  outline: 2px solid #e0b84a;
+  outline-offset: 1px;
 }
 
 .category-target-row input[aria-invalid="true"] {

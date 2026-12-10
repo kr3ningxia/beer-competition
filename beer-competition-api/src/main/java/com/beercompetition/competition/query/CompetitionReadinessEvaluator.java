@@ -3,6 +3,8 @@ package com.beercompetition.competition.query;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.beercompetition.common.exception.BaseException;
 import com.beercompetition.mapper.CompetitionRoundMapper;
+import com.beercompetition.mapper.BeerEntryMapper;
+import com.beercompetition.pojo.po.BeerEntry;
 import com.beercompetition.mapper.RoundTableMapper;
 import com.beercompetition.mapper.RoundResultMapper;
 import com.beercompetition.mapper.RoundTableEntryMapper;
@@ -78,6 +80,7 @@ public class CompetitionReadinessEvaluator {
     private static final String GROUP_DATA_ISSUE = "data_issue";
 
     private final ScoreRecordMapper scoreRecordMapper;
+    private final BeerEntryMapper beerEntryMapper;
 
     private final CompetitionRoundMapper competitionRoundMapper;
 
@@ -491,7 +494,8 @@ public class CompetitionReadinessEvaluator {
         boolean judgePrep = status == CompetitionStatus.JUDGING_PREP;
         boolean judgeConfig = draft || registrationStage || judgePrep;
         scopes.put("baseInfo", draft || registrationStage);
-        scopes.put("basePrice", draft || registrationStage);
+        scopes.put("basePrice", draft || (registrationStage && !beerEntryMapper.exists(new LambdaQueryWrapper<BeerEntry>()
+                .eq(BeerEntry::getCompetitionId, competition.getId()))));
         scopes.put("description", true);
         scopes.put("entryStructure", draft);
         scopes.put("categories", draft);

@@ -77,6 +77,8 @@
           <strong>{{ feeText }}</strong>
           <span v-if="earlyBirdActive">早鸟截止 {{ formatDateTime(competition.earlyBirdDeadline) }}</span>
           <span v-if="earlyBirdActive">普通报名费 {{ formatMoney(competition.entryFee) }} / 款</span>
+          <span v-if="competition.firstEntryFree">本场首款免费</span>
+          <span v-if="competition.buyQuantity > 0">同单报 {{ competition.buyQuantity }} 送 {{ competition.giftQuantity }}</span>
         </div>
         <table v-if="tierRows.length" class="fee-table">
           <caption class="sr-only">阶梯报名价格</caption>

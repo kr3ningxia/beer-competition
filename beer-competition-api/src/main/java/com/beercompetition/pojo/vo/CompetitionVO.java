@@ -28,6 +28,9 @@ public class CompetitionVO {
     private BigDecimal earlyBirdFee;
     private LocalDateTime earlyBirdDeadline;
     private Boolean tierPricingEnabled;
+    private Boolean firstEntryFree;
+    private Integer buyQuantity;
+    private Integer giftQuantity;
     private List<CompetitionFeeTierVO> feeTiers;
     private String refundApprovalMode;
     private String description;

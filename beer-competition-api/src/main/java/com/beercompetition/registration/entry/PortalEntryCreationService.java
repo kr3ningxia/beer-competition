@@ -31,11 +31,14 @@ import com.beercompetition.pojo.po.PortalAccount;
 import com.beercompetition.pojo.vo.EntryDetailVO;
 import com.beercompetition.service.EntryScanLabelService;
 import com.beercompetition.registration.payment.CompetitionPricingService;
+import com.beercompetition.registration.payment.RegistrationPromotion;
+import com.beercompetition.pojo.vo.QuotePriceItemVO;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
@@ -87,23 +90,46 @@ public class PortalEntryCreationService {
 
     private final CompetitionPricingService competitionPricingService;
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public EntryDetailVO submitPortalEntry(Long competitionId, PortalEntrySubmitRequest request) {
         // 1) 参数规范化与前置校验
         PortalAccount account = portalAccountAccessService.requireCurrentAccount();
+        lockCompetition(competitionId);
         Competition competition = requireOpenCompetition(competitionId);
-        competition = lockCompetition(competitionId);
-        requireRulesAcceptedIfConfigured(competition, request);
-        CompetitionCategory category = requireCompetitionCategory(competitionId, request.getCategoryId());
-        CompetitionStyleConfig selectedStyle = requireCompetitionStyle(competitionId, request.getStyle());
-        competitionCategoryStyleService.requireStyleAllowed(category.getId(), selectedStyle.getName());
+        CompetitionStyleConfig selectedStyle = validateEntryStyle(competition, request);
         int existingCount = Math.toIntExact(beerEntryMapper.selectCount(new LambdaQueryWrapper<BeerEntry>()
                 .eq(BeerEntry::getCompetitionId, competitionId)
                 .eq(BeerEntry::getBreweryId, account.getBreweryId())
                 .ne(BeerEntry::getStatus, EntryStatus.CANCELED.name())));
-        CompetitionPricingService.PricingQuote pricing = competitionPricingService.quote(competition, existingCount, 1, LocalDateTime.now());
-        var price = pricing.items().get(0);
-        List<EntryFieldConfig> fieldConfigs = listEntryFieldConfigs(competitionId);
+        EntryPayment claim = competitionPricingService.findFirstEntryClaim(competition, account.getBreweryId());
+        if (claim != null && claim.getPaidTime() == null) {
+            throw new BaseException("首款免费已用于待支付报名，请先处理该订单");
+        }
+        boolean firstFree = Integer.valueOf(1).equals(competition.getFirstEntryFree()) && claim == null;
+        var price = competitionPricingService.quote(competition, existingCount, 1, LocalDateTime.now(), firstFree)
+                .items().get(0);
+        boolean confirmFree = RegistrationPromotion.FIRST_ENTRY.equals(price.getPromotionType());
+        BeerEntry entry = createEntry(competition, account, request, selectedStyle, price, confirmFree);
+        return portalEntryViewAssembler.toEntryDetailVO(beerEntryMapper.selectById(entry.getId()));
+    }
+
+    public BeerEntry createBatchEntry(Competition competition, PortalAccount account, PortalEntrySubmitRequest request,
+                                      QuotePriceItemVO price) {
+        return createEntry(competition, account, request, validateEntryStyle(competition, request), price, false);
+    }
+
+    private CompetitionStyleConfig validateEntryStyle(Competition competition, PortalEntrySubmitRequest request) {
+        Long competitionId = competition.getId();
+        requireRulesAcceptedIfConfigured(competition, request);
+        CompetitionCategory category = requireCompetitionCategory(competitionId, request.getCategoryId());
+        CompetitionStyleConfig selectedStyle = requireCompetitionStyle(competitionId, request.getStyle());
+        competitionCategoryStyleService.requireStyleAllowed(category.getId(), selectedStyle.getName());
+        return selectedStyle;
+    }
+
+    private BeerEntry createEntry(Competition competition, PortalAccount account, PortalEntrySubmitRequest request,
+                                  CompetitionStyleConfig selectedStyle, QuotePriceItemVO price, boolean confirmFree) {
+        List<EntryFieldConfig> fieldConfigs = listEntryFieldConfigs(competition.getId());
         Map<String, String> normalizedExtraFields = normalizeExtraFields(fieldConfigs, request.getExtraFields());
 
         // 2) 创建作品主记录
@@ -111,13 +137,13 @@ public class PortalEntryCreationService {
                 .uuid(generateEntryUuid())
                 .competitionId(competition.getId())
                 .breweryId(account.getBreweryId())
-                .categoryId(category.getId())
+                .categoryId(request.getCategoryId())
                 .name(normalizeRequired(request.getName(), "酒款名称不能为空"))
                 .style(normalizeRequired(request.getStyle(), "基础风格不能为空"))
                 .styleConfigId(selectedStyle.getId())
                 .abv(request.getAbv())
                 .extraFieldsJson(writeJson(normalizedExtraFields))
-                .status(EntryStatus.PENDING_PAYMENT.name())
+                .status(confirmFree ? EntryStatus.REGISTERED.name() : EntryStatus.PENDING_PAYMENT.name())
                 .storedFlag(0)
                 .build();
         beerEntryMapper.insert(entry);
@@ -130,7 +156,11 @@ public class PortalEntryCreationService {
                 .pricingBaseAmount(price.getBaseAmount())
                 .discountRate(price.getDiscountRate())
                 .pricingSequence(price.getSequence())
-                .status(EntryPaymentStatus.UNPAID.name())
+                .promotionType(price.getPromotionType())
+                .promotionGroup(price.getPromotionGroup())
+                .status(confirmFree ? EntryPaymentStatus.PAID.name() : EntryPaymentStatus.UNPAID.name())
+                .paidAmount(confirmFree ? BigDecimal.ZERO : null)
+                .paidTime(confirmFree ? LocalDateTime.now() : null)
                 .payMethod(EntryPayMethod.MANUAL.name())
                 .build());
         entryDeliveryMapper.insert(EntryDelivery.builder()
@@ -152,8 +182,7 @@ public class PortalEntryCreationService {
                     .build());
         }
 
-        // 5) 返回新作品详情
-        return portalEntryViewAssembler.toEntryDetailVO(beerEntryMapper.selectById(entry.getId()));
+        return entry;
     }
 
     private void requireRulesAcceptedIfConfigured(Competition competition, PortalEntrySubmitRequest request) {

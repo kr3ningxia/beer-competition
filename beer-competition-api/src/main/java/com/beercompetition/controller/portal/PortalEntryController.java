@@ -14,6 +14,9 @@ import com.beercompetition.pojo.vo.RefundPreviewVO;
 import com.beercompetition.registration.delivery.EntryDeliveryService;
 import com.beercompetition.registration.entry.EntryDocumentService;
 import com.beercompetition.registration.entry.PortalEntryService;
+import com.beercompetition.registration.entry.PortalEntryMutationService;
+import com.beercompetition.registration.payment.EntryPayableDetachService.CancelPreview;
+import java.math.BigDecimal;
 import com.beercompetition.registration.payment.EntryPaymentAdminService;
 import com.beercompetition.registration.refund.EntryRefundService;
 import jakarta.validation.Valid;
@@ -25,6 +28,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -38,6 +42,7 @@ import java.util.List;
 public class PortalEntryController {
 
     private final PortalEntryService portalEntryService;
+    private final PortalEntryMutationService portalEntryMutationService;
     private final EntryDeliveryService entryDeliveryService;
     private final EntryPaymentAdminService entryPaymentAdminService;
     private final EntryRefundService entryRefundService;
@@ -80,9 +85,15 @@ public class PortalEntryController {
     /**
      * 当前厂商取消待支付的报名酒款。
      */
+    @GetMapping("/entries/{id}/cancel-preview")
+    public Result<CancelPreview> previewCancel(@PathVariable Long id) {
+        return Result.success(portalEntryMutationService.previewCancel(id));
+    }
+
     @PostMapping("/entries/{id}/cancel")
-    public Result<EntryDetailVO> cancelEntry(@PathVariable Long id) {
-        return Result.success(portalEntryService.cancelPortalEntry(id));
+    public Result<EntryDetailVO> cancelEntry(@PathVariable Long id,
+                                             @RequestParam(required = false) BigDecimal expectedRemainingAmount) {
+        return Result.success(portalEntryMutationService.cancelPortalEntry(id, expectedRemainingAmount));
     }
 
     /**

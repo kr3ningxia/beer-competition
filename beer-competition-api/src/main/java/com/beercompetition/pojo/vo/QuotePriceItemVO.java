@@ -11,4 +11,6 @@ public class QuotePriceItemVO {
     private BigDecimal baseAmount;
     private BigDecimal discountRate;
     private BigDecimal amount;
+    private String promotionType;
+    private Integer promotionGroup;
 }

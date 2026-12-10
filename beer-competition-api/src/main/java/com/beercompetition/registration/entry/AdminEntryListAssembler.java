@@ -103,6 +103,7 @@ public class AdminEntryListAssembler {
                 .abv(entry.getAbv())
                 .status(entry.getStatus())
                 .paymentStatus(resolvePaymentStatus(entry, payment))
+                .promotionType(payment == null ? null : payment.getPromotionType())
                 .payMethod(payment == null ? null : payment.getPayMethod())
                 .refundStatus(refund == null ? null : refund.getStatus())
                 .refundReason(refund == null ? null : refund.getReason())

@@ -233,36 +233,6 @@
                     </select>
                   </label>
                 </div>
-                <label class="tier-toggle" :class="{ enabled: baseForm.tierPricingEnabled }">
-                  <span>启用阶梯报名费</span>
-                  <el-switch v-model="baseForm.tierPricingEnabled" aria-label="启用阶梯报名费" :disabled="!editable.basePrice" />
-                </label>
-                <div v-if="baseForm.tierPricingEnabled" :class="['tier-editor', { 'with-earlybird': baseForm.earlyBirdEnabled }]">
-                  <div class="tier-editor-head">
-                    <span aria-hidden="true">起始款数</span>
-                    <span aria-hidden="true">折后单价</span>
-                    <span aria-hidden="true">折算</span>
-                    <span v-if="baseForm.earlyBirdEnabled" aria-hidden="true">早鸟期单价</span>
-                    <button v-if="editable.basePrice" type="button" class="text-button tier-add-button" @click="addBaseFeeTier">添加阶梯</button>
-                  </div>
-                  <div v-for="(tier, index) in baseForm.feeTiers" :key="tier.id || index" class="tier-editor-row">
-                    <div class="fee-field">
-                      <input v-model.number="tier.startQuantity" :aria-label="`第 ${index + 1} 档起始款数`" min="2" step="1" type="number" :disabled="!editable.basePrice" />
-                      <span>款起</span>
-                    </div>
-                    <div class="tier-rate-cell">
-                      <div class="fee-field" :class="{ invalid: editable.basePrice && Boolean(feeTierDisplayIssue(tier, index, baseForm.feeTiers, baseForm.entryFee)) }">
-                        <input v-model.number="tier.price" :aria-label="`第 ${index + 1} 档折后单价`" :aria-invalid="editable.basePrice && Boolean(feeTierDisplayIssue(tier, index, baseForm.feeTiers, baseForm.entryFee))" min="0" step="0.01" type="number" :disabled="!editable.basePrice" />
-                        <span>元 / 款</span>
-                      </div>
-                      <p v-if="editable.basePrice && feeTierDisplayIssue(tier, index, baseForm.feeTiers, baseForm.entryFee)" class="tier-field-error">{{ feeTierDisplayIssue(tier, index, baseForm.feeTiers, baseForm.entryFee) }}</p>
-                    </div>
-                    <span class="tier-example-price">{{ tierPriceToZhe(tier.price, baseForm.entryFee) || '—' }}</span>
-                    <span v-if="baseForm.earlyBirdEnabled" class="tier-example-price">{{ earlyBirdTierPrice(tier.price, baseForm.entryFee, baseForm.earlyBirdFee) || '—' }}<small>元 / 款</small></span>
-                    <button v-if="editable.basePrice" class="icon-button tier-remove-button" title="删除阶梯" :aria-label="`删除第 ${index + 1} 档阶梯`" type="button" @click="baseForm.feeTiers.splice(index, 1)"><Delete /></button>
-                  </div>
-                  <p v-if="baseForm.earlyBirdEnabled" class="tier-pricing-hint">早鸟期内按早鸟价折算同一比例</p>
-                </div>
               </section>
 
               <section class="form-subgroup">
@@ -306,6 +276,33 @@
                     <span>早鸟截止时间</span>
                     <input v-model="baseForm.earlyBirdDeadline" type="datetime-local" :disabled="!editable.basePrice" />
                   </label>
+                </div>
+                <CompetitionPromotionFields :form="baseForm" :disabled="!editable.basePrice" />
+                <div v-if="baseForm.tierPricingEnabled" :class="['tier-editor', { 'with-earlybird': baseForm.earlyBirdEnabled }]">
+                  <div class="tier-editor-head">
+                    <span aria-hidden="true">起始款数</span>
+                    <span aria-hidden="true">折后单价</span>
+                    <span aria-hidden="true">折算</span>
+                    <span v-if="baseForm.earlyBirdEnabled" aria-hidden="true">早鸟期单价</span>
+                    <button v-if="editable.basePrice" type="button" class="text-button tier-add-button" @click="addBaseFeeTier">添加阶梯</button>
+                  </div>
+                  <div v-for="(tier, index) in baseForm.feeTiers" :key="tier.id || index" class="tier-editor-row">
+                    <div class="fee-field">
+                      <input v-model.number="tier.startQuantity" :aria-label="`第 ${index + 1} 档起始款数`" min="2" step="1" type="number" :disabled="!editable.basePrice" />
+                      <span>款起</span>
+                    </div>
+                    <div class="tier-rate-cell">
+                      <div class="fee-field" :class="{ invalid: editable.basePrice && Boolean(feeTierDisplayIssue(tier, index, baseForm.feeTiers, baseForm.entryFee)) }">
+                        <input v-model.number="tier.price" :aria-label="`第 ${index + 1} 档折后单价`" :aria-invalid="editable.basePrice && Boolean(feeTierDisplayIssue(tier, index, baseForm.feeTiers, baseForm.entryFee))" min="0" step="0.01" type="number" :disabled="!editable.basePrice" />
+                        <span>元 / 款</span>
+                      </div>
+                      <p v-if="editable.basePrice && feeTierDisplayIssue(tier, index, baseForm.feeTiers, baseForm.entryFee)" class="tier-field-error">{{ feeTierDisplayIssue(tier, index, baseForm.feeTiers, baseForm.entryFee) }}</p>
+                    </div>
+                    <span class="tier-example-price">{{ tierPriceToZhe(tier.price, baseForm.entryFee) || '—' }}</span>
+                    <span v-if="baseForm.earlyBirdEnabled" class="tier-example-price">{{ earlyBirdTierPrice(tier.price, baseForm.entryFee, baseForm.earlyBirdFee) || '—' }}<small>元 / 款</small></span>
+                    <button v-if="editable.basePrice" class="icon-button tier-remove-button" title="删除阶梯" :aria-label="`删除第 ${index + 1} 档阶梯`" type="button" @click="baseForm.feeTiers.splice(index, 1)"><Delete /></button>
+                  </div>
+                  <p v-if="baseForm.earlyBirdEnabled" class="tier-pricing-hint">早鸟期内按早鸟价折算同一比例</p>
                 </div>
               </section>
 
@@ -2823,6 +2820,8 @@ import {
   Warning,
 } from '@element-plus/icons-vue'
 import { exportCategoryStyleScope } from './competitionCategoryExport'
+import CompetitionPromotionFields from './components/CompetitionPromotionFields.vue'
+import { promotionIssue, promotionPayload } from './competitionPromotions'
 import { earlyBirdTierPrice, feeTierDisplayIssue, feeTierIssue, tierPriceToZhe } from './competitionFeeTiers'
 import {
   defaultScoreConfigs,
@@ -2948,6 +2947,10 @@ const baseForm = reactive({
   earlyBirdFee: '',
   earlyBirdDeadline: '',
   tierPricingEnabled: false,
+  firstEntryFree: false,
+  buyGiftEnabled: false,
+  buyQuantity: '',
+  giftQuantity: '',
   feeTiers: [{ startQuantity: 3, price: '' }],
   refundApprovalMode: 'AUTO_APPROVE',
   description: '',
@@ -5258,6 +5261,10 @@ function resetForms() {
     earlyBirdFee: competition.value.earlyBirdFee ?? '',
     earlyBirdDeadline: toInputDateTime(competition.value.earlyBirdDeadline),
     tierPricingEnabled: Boolean(competition.value.tierPricingEnabled),
+    firstEntryFree: Boolean(competition.value.firstEntryFree),
+    buyGiftEnabled: Number(competition.value.buyQuantity) > 0,
+    buyQuantity: competition.value.buyQuantity || '',
+    giftQuantity: competition.value.giftQuantity || '',
     feeTiers: (competition.value.feeTiers?.length ? competition.value.feeTiers : [{ startQuantity: 3, price: '' }]).map((tier) => ({
       id: tier.id,
       startQuantity: tier.startQuantity,
@@ -9301,6 +9308,11 @@ async function saveBaseInfo() {
       return
     }
   }
+  const invalidPromotion = promotionIssue(baseForm)
+  if (editable.value.basePrice && invalidPromotion) {
+    ElMessage.warning(invalidPromotion)
+    return
+  }
   if (editable.value.basePrice && baseForm.tierPricingEnabled) {
     const invalidTierIndex = baseForm.feeTiers.findIndex((tier, index) => Boolean(feeTierIssue(tier, index, baseForm.feeTiers, baseForm.entryFee)))
     if (invalidTierIndex >= 0) {
@@ -9321,6 +9333,7 @@ async function saveBaseInfo() {
     earlyBirdFee: earlyBirdEnabled ? Number(baseForm.earlyBirdFee) : null,
     earlyBirdDeadline: earlyBirdEnabled ? toBackendDateTime(baseForm.earlyBirdDeadline) : null,
     tierPricingEnabled: baseForm.tierPricingEnabled,
+    ...promotionPayload(baseForm),
     feeTiers: baseForm.tierPricingEnabled ? baseForm.feeTiers.map(({ startQuantity, price }) => ({ startQuantity: Number(startQuantity), price: Number(price) })) : [],
     description: baseForm.description,
     rulesUrl: baseForm.rulesUrl || null,
@@ -10184,4 +10197,5 @@ function focusRoundProgress() {
 }
 </script>
 
+<style scoped src="./competitionFeeControls.css"></style>
 <style scoped src="./CompetitionDetail.css"></style>

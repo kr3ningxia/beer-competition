@@ -30,12 +30,14 @@ import com.beercompetition.pojo.po.PaymentOrderItem;
 import com.beercompetition.pay.WechatPayClient;
 import com.beercompetition.properties.WechatPayProperties;
 import com.beercompetition.registration.payment.EntryPayableDetachService;
+import com.beercompetition.registration.refund.RegistrationPromotionRefunds;
 import com.beercompetition.service.BatchPaymentService;
 import com.beercompetition.service.EntryScanLabelService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
@@ -81,6 +83,7 @@ public class AdminEntryStatusService {
     private final BatchPaymentService batchPaymentService;
 
     private final EntryPayableDetachService entryPayableDetachService;
+    private final RegistrationPromotionRefunds promotionRefunds;
 
     private final EntryScanLabelService entryScanLabelService;
 
@@ -90,19 +93,25 @@ public class AdminEntryStatusService {
 
     private final WechatPayProperties wechatPayProperties;
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void markStored(Long entryId) {
         markStored(entryId, null);
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void markStored(Long entryId, AdminEntryStatusRequest request) {
         // 1) 查询作品并校验状态
         BeerEntry entry = requireEntry(entryId);
+        EntryPayment payment = entryPaymentMapper.selectOne(new LambdaQueryWrapper<EntryPayment>()
+                .eq(EntryPayment::getBeerEntryId, entryId).last("LIMIT 1"));
+        if (payment != null && payment.getPromotionGroup() != null && payment.getPromotionGroup() > 0) {
+            promotionRefunds.lockOrder(payment);
+            entry = requireEntry(entryId);
+        }
         if (!EntryStatus.REGISTERED.name().equals(entry.getStatus())) {
             throw new BaseException("只有报名成功的酒款可以确认入库");
         }
-        if (hasActiveRefund(entry.getId())) {
+        if (hasActiveRefund(entry.getId()) || promotionRefunds.hasPendingGiftExit(payment)) {
             throw new BaseException("退款处理中，不能确认入库");
         }
         EntryDelivery delivery = ensureEntryDelivery(entry.getId());

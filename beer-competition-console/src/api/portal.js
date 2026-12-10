@@ -100,8 +100,12 @@ export function submitPortalEntryDelivery(entryId, data) {
   return request.post(`/api/portal/entries/${entryId}/delivery`, data, { authScope: 'portal' })
 }
 
-export function cancelPortalEntry(entryId) {
-  return request.post(`/api/portal/entries/${entryId}/cancel`, {}, { authScope: 'portal' })
+export function fetchPortalEntryCancelPreview(entryId) {
+  return request.get(`/api/portal/entries/${entryId}/cancel-preview`, { authScope: 'portal' })
+}
+
+export function cancelPortalEntry(entryId, expectedRemainingAmount) {
+  return request.post(`/api/portal/entries/${entryId}/cancel`, {}, { authScope: 'portal', params: { expectedRemainingAmount } })
 }
 
 export function simulatePortalEntryPayment(entryId) {

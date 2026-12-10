@@ -39,6 +39,9 @@ public class Competition {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime earlyBirdDeadline;
     private Integer tierPricingEnabled;
+    private Integer firstEntryFree;
+    private Integer buyQuantity;
+    private Integer giftQuantity;
     private String refundApprovalMode;
     private String description;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)

@@ -50,6 +50,7 @@ import com.beercompetition.service.EntryScanLabelService;
 import com.beercompetition.service.WechatOAuthService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.beercompetition.registration.refund.RegistrationPromotionRefunds;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -103,6 +104,7 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
     private final OrganizerMapper organizerMapper;
     private final EntryPaymentMapper entryPaymentMapper;
     private final EntryRefundMapper entryRefundMapper;
+    private final RegistrationPromotionRefunds promotionRefunds;
     private final PaymentOrderMapper paymentOrderMapper;
     private final PaymentOrderItemMapper paymentOrderItemMapper;
     private final RegistrationBatchMapper registrationBatchMapper;
@@ -348,12 +350,12 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
         requireAdminRefund(refundId);
         RefundContext context = transactionTemplate.execute(status -> {
             RefundContext prepared = prepareRefund(refundId, reason, adminId);
-            if (isWechatQrPayment(prepared.payment())) {
+            if (isZeroRefund(prepared.refund()) || isWechatQrPayment(prepared.payment())) {
                 applyManualRefundSuccess(refundId, reason, adminId);
             }
             return prepared;
         });
-        if (isWechatQrPayment(context.payment())) {
+        if (isZeroRefund(context.refund()) || isWechatQrPayment(context.payment())) {
             return;
         }
         if (isManualRefundPayment(context.payment())) {
@@ -366,8 +368,14 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
     @Override
     public void autoApproveRefund(Long refundId, String reason) {
         // 1) 自动受理报名截止前的退款申请
-        RefundContext context = transactionTemplate.execute(status -> prepareAutoRefund(refundId, reason));
-        if (context == null) {
+        RefundContext context = transactionTemplate.execute(status -> {
+            RefundContext prepared = prepareAutoRefund(refundId, reason);
+            if (isZeroRefund(prepared.refund())) {
+                applyManualRefundSuccess(refundId, reason, null);
+            }
+            return prepared;
+        });
+        if (context == null || isZeroRefund(context.refund())) {
             return;
         }
         if (isManualRefundPayment(context.payment())) {
@@ -645,7 +653,7 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
     }
 
     private RefundContext prepareRefund(Long refundId, String reason, Long adminId) {
-        EntryRefund refund = requireRefund(refundId);
+        EntryRefund refund = lockRefund(refundId);
         if (!EntryRefundStatus.REQUESTED.name().equals(refund.getStatus())
                 && !EntryRefundStatus.FAILED.name().equals(refund.getStatus())) {
             throw new BaseException("当前退款状态不能确认退款");
@@ -657,7 +665,7 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
         }
         PaymentOrderItem orderItem = findOrderItem(payment);
         PaymentOrder order = orderItem == null ? null : paymentOrderMapper.selectById(orderItem.getPaymentOrderId());
-        if (!isManualRefundPayment(payment)) {
+        if (!isZeroRefund(refund) && !isManualRefundPayment(payment)) {
             if (!StringUtils.hasText(order == null ? payment.getOutTradeNo() : order.getOutTradeNo())
                     && wechatPayProperties.isWechatMode()) {
                 throw new BaseException("缺少支付订单号，无法发起微信退款");
@@ -685,7 +693,7 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
     }
 
     private RefundContext prepareAutoRefund(Long refundId, String reason) {
-        EntryRefund refund = requireRefund(refundId);
+        EntryRefund refund = lockRefund(refundId);
         if (!EntryRefundStatus.REQUESTED.name().equals(refund.getStatus())) {
             throw new BaseException("当前退款状态不能自动受理");
         }
@@ -696,11 +704,11 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
         }
         PaymentOrderItem orderItem = findOrderItem(payment);
         PaymentOrder order = orderItem == null ? null : paymentOrderMapper.selectById(orderItem.getPaymentOrderId());
-        if (!isManualRefundPayment(payment)
+        if (!isZeroRefund(refund) && !isManualRefundPayment(payment)
                 && !StringUtils.hasText(order == null ? payment.getOutTradeNo() : order.getOutTradeNo())) {
             throw new BaseException("缺少支付订单号，无法发起微信退款");
         }
-        if (!isManualRefundPayment(payment) && !StringUtils.hasText(refund.getOutRefundNo())) {
+        if (!isZeroRefund(refund) && !isManualRefundPayment(payment) && !StringUtils.hasText(refund.getOutRefundNo())) {
             refund.setOutRefundNo(generateOutRefundNo());
         }
         refund.setStatus(isManualRefundPayment(payment)
@@ -802,8 +810,22 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
                 || message.contains("HTTPSTATUSCODE[404]");
     }
 
-    private void applyManualRefundSuccess(Long refundId, String reason, Long adminId) {
+    private boolean isZeroRefund(EntryRefund refund) {
+        return refund.getAmount() != null && refund.getAmount().signum() == 0;
+    }
+
+    private EntryRefund lockRefund(Long refundId) {
         EntryRefund refund = requireRefund(refundId);
+        promotionRefunds.lockOrder(entryPaymentMapper.selectById(refund.getEntryPaymentId()));
+        return entryRefundMapper.selectOne(new LambdaQueryWrapper<EntryRefund>()
+                .eq(EntryRefund::getId, refundId).last("FOR UPDATE"));
+    }
+
+    private void applyManualRefundSuccess(Long refundId, String reason, Long adminId) {
+        EntryRefund refund = lockRefund(refundId);
+        if (EntryRefundStatus.SUCCESS.name().equals(refund.getStatus())) {
+            return;
+        }
         EntryPayment payment = entryPaymentMapper.selectById(refund.getEntryPaymentId());
         BeerEntry entry = requireEntry(refund.getBeerEntryId());
 
@@ -816,12 +838,14 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
 
         payment.setStatus(EntryPaymentStatus.REFUNDED.name());
         entryPaymentMapper.updateById(payment);
+        promotionRefunds.cancelRelatedGifts(refund, payment);
         applyAggregateRefundSuccess(refund, payment);
 
         entry.setStatus(EntryStatus.CANCELED.name());
         beerEntryMapper.updateById(entry);
         entryScanLabelService.disableActiveLabel(entry.getId());
-        String action = isWechatQrPayment(payment) ? "微信退款完成" : "银行卡退款完成";
+        String action = isZeroRefund(refund) ? "免付酒款已退赛"
+                : isWechatQrPayment(payment) ? "微信退款完成" : "银行卡退款完成";
         writeEntryLog(adminId, "ENTRY_REFUND_SUCCESS", entry.getUuid(), buildStatusLogSummary(action, reason));
     }
 
@@ -831,6 +855,10 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
                 .eq(EntryRefund::getOutRefundNo, outRefundNo));
         if (refund == null) {
             throw new ResourceNotFoundException("退款单不存在");
+        }
+        refund = lockRefund(refund.getId());
+        if (EntryRefundStatus.SUCCESS.name().equals(refund.getStatus())) {
+            return;
         }
         EntryPayment payment = entryPaymentMapper.selectById(refund.getEntryPaymentId());
         BeerEntry entry = requireEntry(refund.getBeerEntryId());
@@ -849,6 +877,7 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
 
             payment.setStatus(EntryPaymentStatus.REFUNDED.name());
             entryPaymentMapper.updateById(payment);
+            promotionRefunds.cancelRelatedGifts(refund, payment);
             applyAggregateRefundSuccess(refund, payment);
 
             entry.setStatus(EntryStatus.CANCELED.name());
@@ -945,24 +974,26 @@ public class WechatPaymentServiceImpl implements WechatPaymentService {
         if (order == null) {
             return;
         }
-        BigDecimal refundedAmount = paymentOrderItemMapper.selectList(new LambdaQueryWrapper<PaymentOrderItem>()
-                        .eq(PaymentOrderItem::getPaymentOrderId, order.getId()))
-                .stream()
+        List<PaymentOrderItem> orderItems = paymentOrderItemMapper.selectList(new LambdaQueryWrapper<PaymentOrderItem>()
+                .eq(PaymentOrderItem::getPaymentOrderId, order.getId())
+                .last("FOR UPDATE"));
+        BigDecimal refundedAmount = orderItems.stream()
                 .map(PaymentOrderItem::getRefundedAmount)
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        boolean fullyRefunded = refundedAmount.compareTo(order.getAmount()) >= 0;
+        boolean remainingFreeEntry = orderItems.stream().anyMatch(member ->
+                member.getAmount().signum() == 0 && EntryPaymentStatus.PAID.name().equals(member.getStatus()));
+        boolean fullyRefunded = !remainingFreeEntry && refundedAmount.compareTo(order.getAmount()) >= 0;
+        boolean zeroExitOnly = !fullyRefunded && refundedAmount.signum() == 0;
         order.setRefundedAmount(refundedAmount);
-        order.setStatus(fullyRefunded
-                ? PaymentOrderStatus.REFUNDED.name()
-                : PaymentOrderStatus.PARTIALLY_REFUNDED.name());
+        order.setStatus(fullyRefunded ? PaymentOrderStatus.REFUNDED.name()
+                : zeroExitOnly ? PaymentOrderStatus.PAID.name() : PaymentOrderStatus.PARTIALLY_REFUNDED.name());
         paymentOrderMapper.updateById(order);
 
         RegistrationBatch batch = registrationBatchMapper.selectById(order.getRegistrationBatchId());
         if (batch != null) {
-            batch.setStatus(fullyRefunded
-                    ? RegistrationBatchStatus.REFUNDED.name()
-                    : RegistrationBatchStatus.PARTIALLY_REFUNDED.name());
+            batch.setStatus(fullyRefunded ? RegistrationBatchStatus.REFUNDED.name()
+                    : zeroExitOnly ? RegistrationBatchStatus.PAID.name() : RegistrationBatchStatus.PARTIALLY_REFUNDED.name());
             registrationBatchMapper.updateById(batch);
         }
     }

@@ -312,6 +312,9 @@ public class AdminEntryDeletionService {
             throw new BaseException("银行转账确认中，请先在银行转账页处理该转账");
         }
         if (EntryPaymentStatus.PAID.name().equals(payment.getStatus())) {
+            if (payment.getPromotionGroup() != null && payment.getPromotionGroup() > 0) {
+                throw new BaseException("报送优惠酒款请先通过退款流程退出报名");
+            }
             if (!DISPOSITION_MANUAL_REFUNDED.equals(disposition)) {
                 throw new BaseException("已支付酒款需先完成退款，并确认退款已完成");
             }

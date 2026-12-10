@@ -203,7 +203,7 @@
           <p v-if="showRulesError">请先阅读并同意本次大赛参赛细则</p>
         </section>
 
-        <section class="payment-panel">
+        <section v-if="quote && totalAmount > 0 && !quote.firstEntryReservedBatchId" class="payment-panel">
           <div>
             <h3>{{ availablePaymentMethods.length > 1 ? '选择付款方式' : '付款方式' }}</h3>
           </div>
@@ -252,28 +252,38 @@
               <CircleCheck v-if="entryErrorCount(entry) === 0" />
               <WarningFilled v-else />
             </span>
-            <b>{{ formatCurrency(priceForEntry(index)) }}</b>
+            <b>{{ entryPromotion(index) || (quote ? formatCurrency(priceForEntry(index)) : '—') }}</b>
           </button>
         </div>
 
         <div class="receipt-totals">
-          <div><span>本场累计</span><b>{{ quote?.existingEntryCount || 0 }} 款 + 本次 {{ entries.length }} 款</b></div>
-          <div><span>基础单价</span><b>{{ formatCurrency(baseUnitAmount) }} / 款</b></div>
+          <div v-if="competition.tierPricingEnabled"><span>本场累计</span><b>{{ quote?.existingEntryCount || 0 }} 款 + 本次 {{ entries.length }} 款</b></div>
+          <div><span>普通报名费</span><b>{{ formatCurrency(quote?.standardUnitAmount ?? competition.entryFee) }} / 款</b></div>
           <div v-if="earlyBirdSaving > 0"><span>早鸟优惠</span><b>-{{ formatCurrency(earlyBirdSaving) }}</b></div>
-          <div v-if="tierSaving > 0"><span>批量优惠</span><b>-{{ formatCurrency(tierSaving) }}</b></div>
-          <div class="receipt-total"><span>应付总额</span><strong>{{ formatCurrency(totalAmount) }}</strong></div>
-          <div><span>付款方式</span><b>{{ selectedPaymentMethodLabel }}</b></div>
+          <div v-if="tierSaving > 0"><span>阶梯优惠</span><b>-{{ formatCurrency(tierSaving) }}</b></div>
+          <div v-if="quote?.firstEntryDiscountAmount > 0"><span>首款免费</span><b>-{{ formatCurrency(quote.firstEntryDiscountAmount) }}</b></div>
+          <div v-if="quote?.giftDiscountAmount > 0"><span>报 {{ competition.buyQuantity }} 送 {{ competition.giftQuantity }}</span><b>-{{ formatCurrency(quote.giftDiscountAmount) }}</b></div>
+          <div class="receipt-total"><span>应付总额</span><strong>{{ quote ? formatCurrency(totalAmount) : '—' }}</strong></div>
+          <div v-if="quote && totalAmount > 0 && !quote.firstEntryReservedBatchId"><span>付款方式</span><b>{{ selectedPaymentMethodLabel }}</b></div>
         </div>
         <div v-if="tierNudge" class="tier-nudge">{{ tierNudge }}</div>
         <div v-if="batchSpansTierRates" class="tier-meter">本批按累计序号分档计价，请以逐款明细为准</div>
 
-        <el-button class="submit-batch-button" type="primary" :loading="submitting" @click="submitBatch">
+        <el-button
+          v-if="quote?.firstEntryReservedBatchId"
+          :tag="RouterLink"
+          class="submit-batch-button"
+          type="primary"
+          :to="{ path: '/portal/batch-payment', query: { batchId: quote.firstEntryReservedBatchId, orderId: quote.firstEntryReservedOrderId } }"
+        >
+          查看待付款报名
+        </el-button>
+        <el-button v-else-if="quoteFailed" class="submit-batch-button" type="primary" @click="refreshQuote">重新获取报价</el-button>
+        <el-button v-else class="submit-batch-button" type="primary" :loading="submitting || quoting"
+          :disabled="!quote || quoting" @click="submitBatch">
           {{ submitButtonLabel }}
           <el-icon><ArrowRight /></el-icon>
         </el-button>
-        <p v-if="quote?.earlyBirdActive" class="price-note">
-          当前按早鸟价结算，订单提交时锁定本批价格
-        </p>
       </section>
     </aside>
   </div>
@@ -300,6 +310,9 @@ const activeIndex = ref(0)
 const rulesAccepted = ref(false)
 const payMode = ref('WECHAT')
 const quote = ref(null)
+const quoting = ref(false)
+const quoteFailed = ref(false)
+let quoteRequest = 0
 const loading = ref(true)
 const submitting = ref(false)
 const hydrated = ref(false)
@@ -359,8 +372,7 @@ const availablePaymentMethods = computed(() => {
 const selectedPaymentMethodLabel = computed(() => availablePaymentMethods.value.find((method) => method.value === payMode.value)?.label || '待选择')
 const unitAmount = computed(() => Number(quote.value?.unitAmount ?? competition.value?.entryFee ?? 0))
 const totalAmount = computed(() => Number(quote.value?.totalAmount ?? unitAmount.value * entries.value.length))
-const baseUnitAmount = computed(() => Number(quote.value?.earlyBirdUnitAmount ?? competition.value?.entryFee ?? 0))
-const earlyBirdSaving = computed(() => round2(Math.max(0, Number(quote.value?.discountAmount || 0) - Number(quote.value?.tierDiscountAmount || 0))))
+const earlyBirdSaving = computed(() => Number(quote.value?.earlyBirdDiscountAmount || 0))
 const tierSaving = computed(() => round2(Math.max(0, Number(quote.value?.tierDiscountAmount || 0))))
 const batchSpansTierRates = computed(() => {
   const q = quote.value
@@ -376,9 +388,9 @@ const tierNudge = computed(() => {
   if (!q || !competition.value) return ''
   return nextTierHint(competition.value, Number(q.existingEntryCount || 0) + Number(q.entryCount || 0))
 })
-const feeText = computed(() => `${formatCurrency(unitAmount.value)} / 款`)
+const feeText = computed(() => `${formatCurrency(quote.value?.earlyBirdUnitAmount ?? competition.value?.entryFee ?? 0)} / 款`)
 const submitButtonLabel = computed(() => {
-  if (totalAmount.value <= 0) return `提交 ${entries.value.length} 款报名`
+  if (totalAmount.value <= 0) return '确认报名'
   if (payMode.value === 'BANK_TRANSFER') return `提交 ${entries.value.length} 款，查看转账信息`
   return `提交 ${entries.value.length} 款，前往付款`
 })
@@ -508,7 +520,7 @@ async function removeEntry() {
     confirmButtonText: '确认删除',
     cancelButtonText: '暂不删除',
     type: 'warning',
-    customClass: 'entry-delete-dialog',
+    customClass: 'entry-action-dialog',
     closeOnClickModal: false,
   }).catch(() => false)
   if (!confirmed) return
@@ -518,15 +530,24 @@ async function removeEntry() {
 
 async function refreshQuote() {
   if (!competition.value || !entries.value.length) return
+  const request = ++quoteRequest
+  quoting.value = true
+  quoteFailed.value = false
   try {
-    quote.value = await quotePortalEntryBatch(competition.value.id, entries.value.length)
+    const result = await quotePortalEntryBatch(competition.value.id, entries.value.length)
+    if (request === quoteRequest) quote.value = result
   } catch {
-    quote.value = null
+    if (request === quoteRequest) {
+      quote.value = null
+      quoteFailed.value = true
+    }
+  } finally {
+    if (request === quoteRequest) quoting.value = false
   }
 }
 
 async function submitBatch() {
-  if (submitting.value) return
+  if (submitting.value || quoting.value || !quote.value || quote.value.firstEntryReservedBatchId) return
   if (totalAmount.value > 0 && !availablePaymentMethods.value.length) {
     ElMessage.warning('该赛事暂未开放付款，请联系主办方')
     return
@@ -550,6 +571,7 @@ async function submitBatch() {
     const batch = await submitPortalEntryBatch(competition.value.id, {
       idempotencyKey: idempotencyKey.value,
       expectedTotalAmount: totalAmount.value,
+      pricingVersion: quote.value.pricingVersion,
       rulesAccepted: hasRulesUrl.value ? rulesAccepted.value : undefined,
       entries: entries.value.map((entry) => ({
         name: entry.name.trim(),
@@ -592,6 +614,13 @@ function entryMeta(entry) {
   const category = competition.value?.categories?.find((item) => item.id === entry.categoryId)?.name
   if (entryErrorCount(entry) > 0) return `还缺 ${entryErrorCount(entry)} 项`
   return [category, entry.style].filter(Boolean).join(' · ')
+}
+
+function entryPromotion(index) {
+  const type = quote.value?.priceItems?.[index]?.promotionType
+  if (type === 'FIRST_ENTRY') return '首款免费'
+  if (type === 'BATCH_GIFT') return '赠送'
+  return ''
 }
 
 function priceForEntry(index) {
@@ -686,6 +715,8 @@ function round2(value) {
   return Math.round(Number(value || 0) * 100) / 100
 }
 </script>
+
+<style scoped src="./entryActionDialog.css"></style>
 
 <style scoped>
 .batch-submit-page {
@@ -859,9 +890,26 @@ function round2(value) {
 .receipt-totals b { color: #372719; font-variant-numeric: tabular-nums; }
 .receipt-totals .receipt-total { align-items: baseline; padding: 12px 0; color: #2b1d10; border-top: 1px dashed rgba(43, 29, 16, .3); border-bottom: 1px dashed rgba(43, 29, 16, .3); font-weight: 900; }
 .receipt-total strong { color: #704408; font-size: 27px; font-variant-numeric: tabular-nums; }
-.submit-batch-button { width: 100%; min-height: 50px; margin-top: 16px; border: 0; border-radius: 7px; background: #7d4d12; font-size: 15px; font-weight: 900; }
-.submit-batch-button:hover { background: #925d19; }
-.price-note { margin: 10px 0 0; color: #725b3d; text-align: center; font-size: 12px; }
+.submit-batch-button {
+  --el-button-text-color: #fffaf0;
+  --el-button-bg-color: #7d4d12;
+  --el-button-border-color: #7d4d12;
+  --el-button-hover-text-color: #fffaf0;
+  --el-button-hover-bg-color: #925d19;
+  --el-button-hover-border-color: #925d19;
+  --el-button-active-bg-color: #704408;
+  --el-button-active-border-color: #704408;
+  --el-button-disabled-text-color: #6f5d49;
+  --el-button-disabled-bg-color: #e6d5b5;
+  --el-button-disabled-border-color: #e6d5b5;
+  width: 100%;
+  min-height: 50px;
+  margin-top: 16px;
+  border-radius: 7px;
+  font-size: 15px;
+  font-weight: 900;
+  text-decoration: none;
+}
 .tier-nudge {
   margin-top: 10px;
   padding: 9px 11px;
@@ -875,74 +923,6 @@ function round2(value) {
 }
 .tier-meter { margin-top: 8px; color: #725b3d; text-align: center; font-size: 11px; line-height: 1.5; }
 .page-state { display: grid; gap: 12px; padding: 40px; text-align: center; }
-
-:global(.entry-delete-dialog) {
-  width: min(430px, calc(100vw - 32px));
-  padding: 0;
-  overflow: hidden;
-  background: #fffaf0;
-  border: 1px solid rgba(87, 58, 26, .22);
-  border-radius: 8px;
-  box-shadow: 0 24px 64px rgba(57, 36, 16, .24);
-}
-:global(.entry-delete-dialog .el-message-box__header) {
-  padding: 20px 22px 10px;
-}
-:global(.entry-delete-dialog .el-message-box__title) {
-  color: #2b1d10;
-  font-size: 19px;
-  font-weight: 900;
-}
-:global(.entry-delete-dialog .el-message-box__headerbtn) {
-  top: 17px;
-  right: 17px;
-}
-:global(.entry-delete-dialog .el-message-box__close) { color: #927c66; }
-:global(.entry-delete-dialog .el-message-box__content) {
-  padding: 8px 22px 20px;
-  color: #66513e;
-}
-:global(.entry-delete-dialog .el-message-box__container) { align-items: flex-start; }
-:global(.entry-delete-dialog .el-message-box__status) {
-  margin-top: 2px;
-  color: #b87820;
-  font-size: 22px;
-}
-:global(.entry-delete-dialog .el-message-box__message) {
-  padding-left: 12px;
-  line-height: 1.7;
-}
-:global(.entry-delete-dialog .el-message-box__btns) {
-  gap: 8px;
-  padding: 14px 22px 18px;
-  background: #fff4d9;
-  border-top: 1px solid rgba(87, 58, 26, .12);
-}
-:global(.entry-delete-dialog .el-button) {
-  min-width: 88px;
-  height: 36px;
-  border-radius: 6px;
-  font-weight: 800;
-}
-:global(.entry-delete-dialog .el-button--default) {
-  color: #684d34;
-  background: #fffdf8;
-  border-color: rgba(87, 58, 26, .2);
-}
-:global(.entry-delete-dialog .el-button--default:hover) {
-  color: #4d321c;
-  background: #fff8e8;
-  border-color: rgba(87, 58, 26, .38);
-}
-:global(.entry-delete-dialog .el-button--primary) {
-  color: #fff;
-  background: #8a3f2a;
-  border-color: #8a3f2a;
-}
-:global(.entry-delete-dialog .el-button--primary:hover) {
-  background: #76311f;
-  border-color: #76311f;
-}
 
 @media (max-width: 1160px) {
   .batch-submit-page { grid-template-columns: 1fr; }

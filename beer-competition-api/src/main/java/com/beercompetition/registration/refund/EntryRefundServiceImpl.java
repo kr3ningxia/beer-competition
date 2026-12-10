@@ -37,10 +37,12 @@ import com.beercompetition.pojo.vo.EntryDetailVO;
 import com.beercompetition.pojo.vo.RefundPreviewVO;
 import com.beercompetition.service.WechatPaymentService;
 import com.beercompetition.registration.payment.CompetitionPricingService;
+import com.beercompetition.registration.payment.RegistrationPromotion;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -110,18 +112,30 @@ public class EntryRefundServiceImpl implements EntryRefundService {
     private final FileAccessService fileAccessService;
 
     private final CompetitionPricingService competitionPricingService;
+    private final RegistrationPromotionRefunds promotionRefunds;
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public EntryDetailVO requestPortalEntryRefund(Long entryId, PortalEntryRefundRequest request) {
         // 1) 查询厂商酒款并校验退款资格
         PortalAccount account = portalAccountAccessService.requireCurrentAccount();
         BeerEntry entry = requireOwnedEntry(entryId, account.getBreweryId());
         Competition competition = competitionMapper.selectById(entry.getCompetitionId());
-        EntryPayment payment = lockEntryPayment(ensureEntryPayment(entry.getId(), entry.getCompetitionId()).getId());
+        EntryPayment existingPayment = ensureEntryPayment(entry.getId(), entry.getCompetitionId());
+        promotionRefunds.lockOrder(existingPayment);
+        EntryPayment payment = lockEntryPayment(existingPayment.getId());
         assertCanRequestRefund(entry, competition, payment);
+        var relatedGifts = promotionRefunds.relatedGifts(payment);
+        var relatedIds = relatedGifts.stream().map(RefundPreviewVO.RelatedGift::id).toList();
         int activeCount = countActiveEntries(entry.getCompetitionId(), entry.getBreweryId());
         BigDecimal refundAmount = calculateRefundAmount(competition, payment, activeCount);
+        boolean giftsChanged = (!relatedIds.isEmpty() || request.getRelatedGiftEntryIds() != null)
+                && !relatedIds.equals(request.getRelatedGiftEntryIds());
+        boolean amountChanged = request.getExpectedRefundAmount() != null
+                && refundAmount.compareTo(request.getExpectedRefundAmount()) != 0;
+        if (giftsChanged || amountChanged) {
+            throw new BaseException("退赛酒款或退款金额已变化，请重新确认");
+        }
         RefundApprovalMode approvalMode = resolveRefundApprovalMode(competition);
 
         // 2) 创建退款申请记录
@@ -129,6 +143,8 @@ public class EntryRefundServiceImpl implements EntryRefundService {
                 .beerEntryId(entry.getId())
                 .entryPaymentId(payment.getId())
                 .paymentOrderItemId(findPaymentOrderItemId(payment))
+                .relatedGiftEntryIds(relatedIds.isEmpty() ? null
+                        : relatedIds.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(",")))
                 .refundNo(generateRefundNo())
                 .amount(refundAmount)
                 .status(EntryRefundStatus.REQUESTED.name())
@@ -154,12 +170,14 @@ public class EntryRefundServiceImpl implements EntryRefundService {
         EntryPayment payment = ensureEntryPayment(entry.getId(), entry.getCompetitionId());
         assertCanRequestRefund(entry, competition, payment);
         int before = countActiveEntries(entry.getCompetitionId(), entry.getBreweryId());
-        int after = Math.max(0, before - 1);
+        var relatedGifts = promotionRefunds.relatedGifts(payment);
+        int after = Math.max(0, before - 1 - relatedGifts.size());
         BigDecimal amount = calculateRefundAmount(competition, payment, before);
         BigDecimal base = resolvePricingBase(payment);
         return RefundPreviewVO.builder()
                 .beerEntryId(entry.getId()).competitionId(entry.getCompetitionId())
                 .activeEntryCountBefore(before).activeEntryCountAfter(after)
+                .relatedGifts(relatedGifts)
                 .currentPaidAmount(payment.getAmount()).refundAmount(amount)
                 .remainingAmountAfterRefund(payment.getAmount().subtract(amount).max(BigDecimal.ZERO))
                 .tierPricingActive(Integer.valueOf(1).equals(competition.getTierPricingEnabled()))
@@ -184,8 +202,11 @@ public class EntryRefundServiceImpl implements EntryRefundService {
     }
 
     private BigDecimal calculateRefundAmount(Competition competition, EntryPayment payment, int activeCount) {
-        if (activeCount <= 0) {
+        if (payment.getAmount().signum() == 0 || activeCount <= 0) {
             return BigDecimal.ZERO;
+        }
+        if (RegistrationPromotion.of(competition).buyQuantity() > 0) {
+            return payment.getPaidAmount() == null ? payment.getAmount() : payment.getPaidAmount().min(payment.getAmount());
         }
         BigDecimal base = resolvePricingBase(payment);
         BigDecimal amount = competitionPricingService.priceForSequence(competition, base, activeCount);

@@ -15,6 +15,8 @@ public interface BatchPaymentService {
 
     PaymentOrderStatusVO simulatePayment(Long orderId);
 
+    void confirmZeroAmountOrder(Long orderId);
+
     void confirmManualPayment(Long orderId, Long adminId, String reason);
 
     void cancelUnpaidOrder(Long orderId, Long adminId, String reason);

@@ -3,6 +3,8 @@ package com.beercompetition.registration.payment;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.beercompetition.common.exception.BaseException;
 import com.beercompetition.mapper.CompetitionFeeTierMapper;
+import com.beercompetition.mapper.EntryPaymentMapper;
+import com.beercompetition.pojo.po.EntryPayment;
 import com.beercompetition.pojo.po.Competition;
 import com.beercompetition.pojo.po.CompetitionFeeTier;
 import com.beercompetition.pojo.vo.QuotePriceItemVO;
@@ -12,6 +14,10 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -22,8 +28,15 @@ import java.util.List;
 public class CompetitionPricingService {
     private static final BigDecimal ONE = BigDecimal.ONE;
     private final CompetitionFeeTierMapper tierMapper;
+    private final EntryPaymentMapper entryPaymentMapper;
 
-    public PricingQuote quote(Competition competition, int existingCount, int newCount, LocalDateTime at) {
+    public EntryPayment findFirstEntryClaim(Competition competition, Long breweryId) {
+        return Integer.valueOf(1).equals(competition.getFirstEntryFree())
+                ? entryPaymentMapper.findFirstEntryClaim(competition.getId(), breweryId) : null;
+    }
+
+    public PricingQuote quote(Competition competition, int existingCount, int newCount, LocalDateTime at,
+                              boolean firstEntryAvailable) {
         if (competition == null || newCount < 1) {
             throw new BaseException("报名数量不正确");
         }
@@ -35,18 +48,36 @@ public class CompetitionPricingService {
         List<QuotePriceItemVO> items = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
         BigDecimal tierDiscount = BigDecimal.ZERO;
-        for (int i = 1; i <= newCount; i++) {
-            int sequence = existingCount + i;
+        BigDecimal firstDiscount = BigDecimal.ZERO;
+        BigDecimal giftDiscount = BigDecimal.ZERO;
+        RegistrationPromotion promotion = RegistrationPromotion.of(competition);
+        int firstFreeCount = firstEntryAvailable ? 1 : 0;
+        for (int i = 0; i < newCount; i++) {
+            int sequence = existingCount + i + 1;
             BigDecimal rate = resolveRate(sequence, tiers, competition.getEntryFee());
             BigDecimal amount = base.multiply(rate).setScale(2, RoundingMode.HALF_UP);
-            total = total.add(amount);
             tierDiscount = tierDiscount.add(base.subtract(amount));
-            items.add(QuotePriceItemVO.builder().sequence(sequence).baseAmount(base).discountRate(rate).amount(amount).build());
+            String type = RegistrationPromotion.NONE;
+            int promotionIndex = i - firstFreeCount;
+            int group = base.signum() > 0 ? promotion.group(promotionIndex, newCount - firstFreeCount) : 0;
+            if (i < firstFreeCount) {
+                type = RegistrationPromotion.FIRST_ENTRY;
+                firstDiscount = amount;
+                amount = BigDecimal.ZERO.setScale(2);
+            } else if (promotion.isGift(promotionIndex, group)) {
+                type = RegistrationPromotion.BATCH_GIFT;
+                giftDiscount = giftDiscount.add(amount);
+                amount = BigDecimal.ZERO.setScale(2);
+            }
+            total = total.add(amount);
+            items.add(QuotePriceItemVO.builder().sequence(sequence).baseAmount(base).discountRate(rate)
+                    .amount(amount).promotionType(type).promotionGroup(group).build());
         }
         BigDecimal standardTotal = defaultAmount(competition.getEntryFee()).multiply(BigDecimal.valueOf(newCount));
-        return new PricingQuote(existingCount, base, isEarlyBirdActive(competition, at), total.setScale(2, RoundingMode.HALF_UP),
-                standardTotal.subtract(total).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP),
-                tierDiscount.setScale(2, RoundingMode.HALF_UP), items);
+        BigDecimal earlyBirdDiscount = standardTotal.subtract(base.multiply(BigDecimal.valueOf(newCount)));
+        return new PricingQuote(existingCount, base, isEarlyBirdActive(competition, at), total,
+                standardTotal.subtract(total).max(BigDecimal.ZERO), tierDiscount, earlyBirdDiscount,
+                firstDiscount, giftDiscount, items);
     }
 
     public BigDecimal priceForSequence(Competition competition, BigDecimal baseAmount, int sequence) {
@@ -102,6 +133,21 @@ public class CompetitionPricingService {
 
     public record PricingQuote(int existingCount, BigDecimal baseUnitAmount, boolean earlyBirdActive,
                                BigDecimal totalAmount, BigDecimal discountAmount, BigDecimal tierDiscountAmount,
-                               List<QuotePriceItemVO> items) {
+                               BigDecimal earlyBirdDiscountAmount, BigDecimal firstEntryDiscountAmount,
+                               BigDecimal giftDiscountAmount, List<QuotePriceItemVO> items) {
+
+        public String version() {
+            StringBuilder value = new StringBuilder();
+            for (QuotePriceItemVO item : items) {
+                value.append(item.getAmount()).append(':').append(item.getBaseAmount()).append(':')
+                        .append(item.getPromotionType()).append(':').append(item.getPromotionGroup()).append('|');
+            }
+            try {
+                return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                        .digest(value.toString().getBytes(StandardCharsets.UTF_8)));
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 }

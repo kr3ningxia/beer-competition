@@ -23,6 +23,7 @@ public class EntryRefund {
     private Long beerEntryId;
     private Long entryPaymentId;
     private Long paymentOrderItemId;
+    private String relatedGiftEntryIds;
     private String refundNo;
     private BigDecimal amount;
     private String status;

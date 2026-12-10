@@ -41,6 +41,9 @@ public class CompetitionBaseInfoUpdateRequest {
     private LocalDateTime earlyBirdDeadline;
 
     private Boolean tierPricingEnabled;
+    private Boolean firstEntryFree;
+    private Integer buyQuantity;
+    private Integer giftQuantity;
 
     @Valid
     @Size(max = 10, message = "阶梯价格最多配置 10 档")

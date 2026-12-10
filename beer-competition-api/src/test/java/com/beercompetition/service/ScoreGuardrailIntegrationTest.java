@@ -125,6 +125,7 @@ class ScoreGuardrailIntegrationTest extends IntegrationTestBase {
 
         asJudge(fixture.professional().getId());
         var currentUser = authService.getCurrentUser(UserRole.JUDGE);
+        assertThat(currentUser.getUserId()).isEqualTo(fixture.professional().getId());
         assertThat(currentUser.getCurrentCompetitionId()).isEqualTo(fixture.competition().getId());
         assertThat(currentUser.getTableName()).isEqualTo(round.table().getTableName());
         assertThat(currentUser.getJudgeRoleType()).isEqualTo(JudgeRoleType.PROFESSIONAL.name());

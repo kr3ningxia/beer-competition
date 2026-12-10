@@ -41,6 +41,7 @@ import com.beercompetition.pojo.vo.StyleItemVO;
 import com.beercompetition.service.StyleLibraryService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.beercompetition.registration.payment.RegistrationPromotion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -131,6 +132,8 @@ public class CompetitionCreationService {
                 request.getCategories() == null ? List.of() : request.getCategories(), "投递组别");
         validateScoreConfigs(request.getScoreConfigs());
         validateFeeTiers(request.getTierPricingEnabled(), request.getFeeTiers(), request.getEntryFee());
+        RegistrationPromotion.validate(request.getFirstEntryFree(),
+                request.getBuyQuantity(), request.getGiftQuantity(), request.getTierPricingEnabled(), request.getEntryFee());
 
         // 2) 构造草稿比赛主记录
         Competition competition = Competition.builder()
@@ -146,6 +149,9 @@ public class CompetitionCreationService {
                 .earlyBirdFee(request.getEarlyBirdFee())
                 .earlyBirdDeadline(request.getEarlyBirdDeadline())
                 .tierPricingEnabled(Boolean.TRUE.equals(request.getTierPricingEnabled()) ? FLAG_TRUE : FLAG_FALSE)
+                .firstEntryFree(Boolean.TRUE.equals(request.getFirstEntryFree()) ? FLAG_TRUE : FLAG_FALSE)
+                .buyQuantity(request.getBuyQuantity() == null ? 0 : request.getBuyQuantity())
+                .giftQuantity(request.getGiftQuantity() == null ? 0 : request.getGiftQuantity())
                 .refundApprovalMode(RefundApprovalMode.of(request.getRefundApprovalMode()).name())
                 .description(normalizeRequired(request.getDescription(), "赛事简介不能为空"))
                 .rulesUrl(normalizeRulesUrl(request.getRulesUrl()))
@@ -463,6 +469,9 @@ public class CompetitionCreationService {
                 .earlyBirdFee(competition.getEarlyBirdFee())
                 .earlyBirdDeadline(competition.getEarlyBirdDeadline())
                 .tierPricingEnabled(Integer.valueOf(1).equals(competition.getTierPricingEnabled()))
+                .firstEntryFree(Integer.valueOf(1).equals(competition.getFirstEntryFree()))
+                .buyQuantity(competition.getBuyQuantity())
+                .giftQuantity(competition.getGiftQuantity())
                 .feeTiers(listFeeTiers(competition.getId()))
                 .refundApprovalMode(resolveRefundApprovalMode(competition).name())
                 .description(competition.getDescription())

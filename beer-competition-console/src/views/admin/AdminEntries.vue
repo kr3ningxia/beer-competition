@@ -293,7 +293,7 @@
               </article>
               <article>
                 <small>支付</small>
-                <strong>{{ paymentLabel(detail.paymentStatus) }}</strong>
+                <strong>{{ entryPaymentLabel(detail) }}</strong>
               </article>
               <article>
                 <small>入库</small>
@@ -1556,8 +1556,16 @@ function refundStatusText(value, entry) {
   }[value] || '无退款'
 }
 
+function entryPaymentLabel(entry) {
+  const promotion = entry?.promotionType ?? entry?.payment?.promotionType
+  if (entry?.paymentStatus === 'PAID' && (promotion === 'FIRST_ENTRY' || promotion === 'BATCH_GIFT')) {
+    return '优惠免付'
+  }
+  return paymentLabel(entry?.paymentStatus)
+}
+
 function paymentRefundLabel(entry) {
-  if (!entry?.refundStatus) return paymentLabel(entry?.paymentStatus)
+  if (!entry?.refundStatus) return entryPaymentLabel(entry)
   if (entry.refundStatus === 'APPROVED') return isThirdPartyWechatRefund(entry) ? '待确认退款' : (isManualRefundPayment(entry) ? '待银行卡退款' : '准备提交微信退款')
   if (entry.refundStatus === 'PROCESSING') return isThirdPartyWechatRefund(entry) ? '退款处理中' : (isManualRefundPayment(entry) ? '已登记银行卡退款' : '微信退款处理中')
   return {

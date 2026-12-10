@@ -34,7 +34,7 @@ class CompetitionPricingServiceTest {
         Competition competition = competition(new BigDecimal("199.00"), null, null);
         when(tierMapper.selectList(any())).thenReturn(List.of(tier(3, "0.800000", "159.20")));
 
-        CompetitionPricingService.PricingQuote quote = pricingService.quote(competition, 0, 3, LocalDateTime.now());
+        CompetitionPricingService.PricingQuote quote = pricingService.quote(competition, 0, 3, LocalDateTime.now(), false);
 
         assertEquals(new BigDecimal("159.20"), quote.items().get(2).getAmount());
         assertEquals(new BigDecimal("557.20"), quote.totalAmount());
@@ -46,7 +46,7 @@ class CompetitionPricingServiceTest {
                 LocalDateTime.now().plusDays(3));
         when(tierMapper.selectList(any())).thenReturn(List.of(tier(3, "0.800000", "159.20")));
 
-        CompetitionPricingService.PricingQuote quote = pricingService.quote(competition, 0, 3, LocalDateTime.now());
+        CompetitionPricingService.PricingQuote quote = pricingService.quote(competition, 0, 3, LocalDateTime.now(), false);
 
         assertEquals(new BigDecimal("79.20"), quote.items().get(2).getAmount());
         assertEquals(new BigDecimal("277.20"), quote.totalAmount());
@@ -57,7 +57,7 @@ class CompetitionPricingServiceTest {
         Competition competition = competition(new BigDecimal("199.00"), null, null);
         when(tierMapper.selectList(any())).thenReturn(List.of(tier(3, "0.800000", null)));
 
-        CompetitionPricingService.PricingQuote quote = pricingService.quote(competition, 0, 3, LocalDateTime.now());
+        CompetitionPricingService.PricingQuote quote = pricingService.quote(competition, 0, 3, LocalDateTime.now(), false);
 
         assertEquals(new BigDecimal("159.20"), quote.items().get(2).getAmount());
     }
@@ -67,7 +67,7 @@ class CompetitionPricingServiceTest {
         Competition competition = competition(new BigDecimal("219.00"), null, null);
         when(tierMapper.selectList(any())).thenReturn(List.of(tier(3, "0.800000", "159.20")));
 
-        CompetitionPricingService.PricingQuote quote = pricingService.quote(competition, 0, 3, LocalDateTime.now());
+        CompetitionPricingService.PricingQuote quote = pricingService.quote(competition, 0, 3, LocalDateTime.now(), false);
 
         assertEquals(new BigDecimal("159.20"), quote.items().get(2).getAmount());
     }

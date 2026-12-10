@@ -127,10 +127,7 @@
                   <input v-model="draft.earlyBirdDeadline" type="datetime-local" />
                 </label>
               </div>
-              <label class="tier-toggle" :class="{ enabled: draft.tierPricingEnabled }">
-                <span>启用阶梯报名费</span>
-                <el-switch v-model="draft.tierPricingEnabled" aria-label="启用阶梯报名费" />
-              </label>
+              <CompetitionPromotionFields :form="draft" />
               <div v-if="draft.tierPricingEnabled" :class="['tier-editor', { 'with-earlybird': draft.earlyBirdEnabled }]">
                 <div class="tier-editor-head">
                   <span aria-hidden="true">起始款数</span>
@@ -573,6 +570,14 @@
                   <dt>早鸟截止</dt>
                   <dd>{{ draft.earlyBirdEnabled ? formatDateTime(draft.earlyBirdDeadline) : '-' }}</dd>
                 </div>
+                <div v-if="draft.firstEntryFree">
+                  <dt>首款免费</dt>
+                  <dd>每家厂商限一次</dd>
+                </div>
+                <div v-if="draft.buyGiftEnabled && !promotionIssue(draft)">
+                  <dt>数量优惠</dt>
+                  <dd>同单报 {{ draft.buyQuantity }} 送 {{ draft.giftQuantity }}</dd>
+                </div>
                 <div>
                   <dt>赛事简介</dt>
                   <dd>{{ draft.description || '-' }}</dd>
@@ -638,6 +643,8 @@ import { fetchBeerCoinOverview } from '@/api/beerCoin'
 import { defaultStyleLibraryValue, fallbackStyleLibraries, getStyleLibrary, normalizeStyleLibraries } from './styleLibraries'
 import { brewTypeOptions } from '@/utils/competitionMeta'
 import CategoryStyleScopePicker from './components/CategoryStyleScopePicker.vue'
+import CompetitionPromotionFields from './components/CompetitionPromotionFields.vue'
+import { promotionIssue, promotionPayload } from './competitionPromotions'
 import { earlyBirdTierPrice, feeTierDisplayIssue, feeTierIssue, tierPriceToZhe } from './competitionFeeTiers'
 
 const router = useRouter()
@@ -727,6 +734,10 @@ const draft = reactive({
   earlyBirdFee: '',
   earlyBirdDeadline: '',
   tierPricingEnabled: false,
+  firstEntryFree: false,
+  buyGiftEnabled: false,
+  buyQuantity: '',
+  giftQuantity: '',
   feeTiers: [{ id: 'tier-initial', startQuantity: 3, price: '' }],
   description: '',
   rulesUrl: '',
@@ -1020,6 +1031,7 @@ async function submitDraft() {
       earlyBirdFee: draft.earlyBirdEnabled && draft.earlyBirdFee !== '' && draft.earlyBirdFee !== null ? Number(draft.earlyBirdFee) : null,
       earlyBirdDeadline: draft.earlyBirdEnabled ? toBackendDateTime(draft.earlyBirdDeadline) : null,
       tierPricingEnabled: draft.tierPricingEnabled,
+      ...promotionPayload(draft),
       feeTiers: draft.tierPricingEnabled ? draft.feeTiers.map(({ startQuantity, price }) => ({ startQuantity: Number(startQuantity), price: Number(price) })) : [],
       description: draft.description,
       rulesUrl: draft.rulesUrl || null,
@@ -1290,6 +1302,10 @@ function toDraftSnapshot(source) {
     earlyBirdFee: source.earlyBirdFee,
     earlyBirdDeadline: source.earlyBirdDeadline,
     tierPricingEnabled: Boolean(source.tierPricingEnabled),
+    firstEntryFree: Boolean(source.firstEntryFree),
+    buyGiftEnabled: Boolean(source.buyGiftEnabled),
+    buyQuantity: source.buyQuantity ?? '',
+    giftQuantity: source.giftQuantity ?? '',
     feeTiers: (source.feeTiers || []).map((tier) => ({
       id: tier.id,
       startQuantity: tier.startQuantity,
@@ -1536,6 +1552,13 @@ function buildReviewItems(source) {
           ? '已设置参赛细则链接'
           : '参赛细则链接需以 http:// 或 https:// 开头',
     },
+    ...(promotionIssue(source) ? [{
+      key: 'promotion',
+      label: '报名优惠',
+      target: 'base-info',
+      status: 'pending',
+      detail: promotionIssue(source),
+    }] : []),
     {
       key: 'tierPricing',
       label: '阶梯报名费',
@@ -1600,6 +1623,8 @@ function buildReviewItems(source) {
   ]
 }
 </script>
+
+<style scoped src="./competitionFeeControls.css"></style>
 
 <style scoped>
 .competition-create {
@@ -2140,43 +2165,6 @@ textarea::placeholder {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.04);
-}
-
-.tier-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: fit-content;
-  min-height: 38px;
-  margin-top: 2px;
-  padding: 0 10px 0 13px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.035);
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.tier-toggle > span {
-  color: inherit;
-}
-
-.tier-toggle :deep(.el-switch) {
-  --el-switch-on-color: var(--gold-soft);
-  --el-switch-off-color: rgba(255, 255, 255, 0.16);
-}
-
-.tier-toggle :deep(.el-switch__core) {
-  min-width: 40px;
-}
-
-.tier-toggle.enabled {
-  color: var(--gold-soft);
-  border-color: rgba(216, 169, 53, 0.32);
-  background: rgba(216, 169, 53, 0.08);
 }
 
 .tier-editor {

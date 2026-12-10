@@ -1,0 +1,36 @@
+.tier-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: fit-content;
+  min-height: 38px;
+  margin-top: 2px;
+  padding: 0 10px 0 13px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tier-toggle > span {
+  color: inherit;
+}
+
+.tier-toggle :deep(.el-switch) {
+  --el-switch-on-color: var(--gold-soft);
+  --el-switch-off-color: rgba(255, 255, 255, 0.16);
+}
+
+.tier-toggle :deep(.el-switch__core) {
+  min-width: 40px;
+}
+
+.tier-toggle.enabled {
+  color: var(--gold-soft);
+  border-color: rgba(216, 169, 53, 0.32);
+  background: rgba(216, 169, 53, 0.08);
+}

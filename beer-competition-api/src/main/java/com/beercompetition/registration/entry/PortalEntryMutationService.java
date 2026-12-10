@@ -137,16 +137,42 @@ public class PortalEntryMutationService {
         return portalEntryViewAssembler.toEntryDetailVO(beerEntryMapper.selectById(entry.getId()));
     }
 
+    public EntryPayableDetachService.CancelPreview previewCancel(Long entryId) {
+        PortalAccount account = portalAccountAccessService.requireCurrentAccount();
+        BeerEntry entry = requireOwnedEntry(entryId, account.getBreweryId());
+        EntryPayment payment = findEntryPayment(entryId);
+        assertCancelable(entry, payment);
+        return entryPayableDetachService.preview(entry, payment);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public EntryDetailVO cancelPortalEntry(Long entryId) {
+        return cancelPortalEntry(entryId, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public EntryDetailVO cancelPortalEntry(Long entryId, BigDecimal expectedRemainingAmount) {
         // 1) 查询厂商酒款并校验取消条件
         PortalAccount account = portalAccountAccessService.requireCurrentAccount();
         BeerEntry entry = requireOwnedEntry(entryId, account.getBreweryId());
         if (EntryStatus.CANCELED.name().equals(entry.getStatus())) {
             return portalEntryViewAssembler.toEntryDetailVO(beerEntryMapper.selectById(entry.getId()));
         }
-        Competition competition = competitionMapper.selectById(entry.getCompetitionId());
         EntryPayment payment = findEntryPayment(entry.getId());
+        assertCancelable(entry, payment);
+
+        // 2) 关闭旧支付单并按剩余酒款重算。
+        payment = ensureEntryPayment(entry.getId(), entry.getCompetitionId());
+        entryPayableDetachService.detach(entry, payment, "厂商取消报名", "厂商取消报名", expectedRemainingAmount);
+        entry.setStatus(EntryStatus.CANCELED.name());
+        beerEntryMapper.updateById(entry);
+        entryScanLabelService.disableActiveLabel(entry.getId());
+        writeEntryLog("ENTRY_PORTAL_CANCEL", entry.getUuid(), "厂商取消报名");
+        return portalEntryViewAssembler.toEntryDetailVO(beerEntryMapper.selectById(entry.getId()));
+    }
+
+    private void assertCancelable(BeerEntry entry, EntryPayment payment) {
+        Competition competition = competitionMapper.selectById(entry.getCompetitionId());
         PaymentOrder paymentOrder = payment == null || payment.getPaymentOrderId() == null
                 ? null : paymentOrderMapper.selectById(payment.getPaymentOrderId());
         PortalEntryCancelPolicy.CancelDecision decision = portalEntryCancelPolicy.evaluate(
@@ -155,14 +181,6 @@ public class PortalEntryMutationService {
             throw new BaseException(decision.disabledReason());
         }
 
-        // 2) 统一付款订单只拆出当前酒款，其余酒款继续待支付
-        payment = ensureEntryPayment(entry.getId(), entry.getCompetitionId());
-        entryPayableDetachService.detach(entry, payment, "厂商取消报名", "厂商取消报名");
-        entry.setStatus(EntryStatus.CANCELED.name());
-        beerEntryMapper.updateById(entry);
-        entryScanLabelService.disableActiveLabel(entry.getId());
-        writeEntryLog("ENTRY_PORTAL_CANCEL", entry.getUuid(), "厂商取消报名");
-        return portalEntryViewAssembler.toEntryDetailVO(beerEntryMapper.selectById(entry.getId()));
     }
 
     private void addChange(List<Map<String, String>> changes, String field, String before, String after) {

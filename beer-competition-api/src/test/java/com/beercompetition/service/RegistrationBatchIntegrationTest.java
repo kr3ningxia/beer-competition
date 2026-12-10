@@ -1,6 +1,10 @@
 package com.beercompetition.service;
 
 import com.beercompetition.registration.entry.PortalEntryService;
+import com.beercompetition.competition.command.CompetitionCommandService;
+import com.beercompetition.pojo.dto.CompetitionBaseInfoUpdateRequest;
+import com.beercompetition.pojo.vo.RegistrationBatchQuoteVO;
+import com.beercompetition.pojo.vo.RegistrationBatchVO;
 import com.beercompetition.registration.entry.AdminEntryService;
 import com.beercompetition.registration.payment.EntryPaymentAdminService;
 import com.beercompetition.registration.refund.EntryRefundService;
@@ -24,6 +28,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -35,6 +43,9 @@ class RegistrationBatchIntegrationTest extends IntegrationTestBase {
 
     @Autowired
     private RegistrationBatchService registrationBatchService;
+
+    @Autowired
+    private CompetitionCommandService competitionCommandService;
 
     @Autowired
     private BatchPaymentService batchPaymentService;
@@ -312,6 +323,185 @@ class RegistrationBatchIntegrationTest extends IntegrationTestBase {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT status FROM registration_batch WHERE id = ?", String.class,
                 batch.getId())).isEqualTo(RegistrationBatchStatus.PAID.name());
+    }
+
+    @Test
+    void firstEntryAndRepeatableGiftsUseEarlyBirdPricesAndOnlyOneBatch() {
+        var fixture = promotionFixture();
+        Long competitionId = fixture.competition().getId();
+        jdbcTemplate.update("UPDATE competition SET early_bird_fee = 80, early_bird_deadline = DATE_ADD(NOW(), INTERVAL 1 HOUR) WHERE id = ?",
+                competitionId);
+        asPortal(fixture.portalA().account().getId());
+        var quote = quote(competitionId, 7);
+        assertThat(quote.getTotalAmount()).isEqualByComparingTo("320.00");
+        assertThat(quote.getEarlyBirdDiscountAmount()).isEqualByComparingTo("140.00");
+        assertThat(quote.getFirstEntryDiscountAmount()).isEqualByComparingTo("80.00");
+        assertThat(quote.getGiftDiscountAmount()).isEqualByComparingTo("160.00");
+        assertThat(quote.getPriceItems()).extracting(item -> item.getPromotionType())
+                .containsExactly("FIRST_ENTRY", "NONE", "NONE", "BATCH_GIFT", "NONE", "NONE", "BATCH_GIFT");
+
+        var request = batchRequest(fixture, "PROMOS", "甲", "乙", "丙", "丁", "戊", "己", "庚");
+        request.setExpectedTotalAmount(quote.getTotalAmount());
+        request.setPricingVersion(quote.getPricingVersion());
+        var batch = registrationBatchService.submit(competitionId, request);
+        assertThat(quote(competitionId, 2).getFirstEntryReservedOrderId()).isEqualTo(batch.getPaymentOrderId());
+        assertThatThrownBy(() -> registrationBatchService.submit(competitionId, batchRequest(fixture, "OTHER", "辛")))
+                .hasMessageContaining("请先处理该订单");
+        batchPaymentService.simulatePayment(batch.getPaymentOrderId());
+        assertThat(quote(competitionId, 2).getTotalAmount()).isEqualByComparingTo("160.00");
+        assertThat(quote(competitionId, 3).getTotalAmount()).isEqualByComparingTo("160.00");
+    }
+
+    @Test
+    void confirmedFreeEntryKeepsItsConsumedEligibilityAfterZeroRefund() {
+        var fixture = promotionFixture();
+        Long competitionId = fixture.competition().getId();
+        asPortal(fixture.portalA().account().getId());
+        var batch = registrationBatchService.submit(competitionId, batchRequest(fixture, "FREE", "首款"));
+        assertThat(batch.getPaymentStatus()).isEqualTo(PaymentOrderStatus.PAID.name());
+        Long entryId = batch.getEntries().get(0).getId();
+        assertThat(entryRefundService.previewPortalEntryRefund(entryId).getRefundAmount()).isEqualByComparingTo("0");
+        PortalEntryRefundRequest refundRequest = new PortalEntryRefundRequest();
+        refundRequest.setReason("取消参赛");
+        entryRefundService.requestPortalEntryRefund(entryId, refundRequest);
+        assertThat(portalEntryService.getPortalEntry(entryId).getStatus()).isEqualTo(EntryStatus.CANCELED.name());
+        assertThat(quote(competitionId, 1).getTotalAmount()).isEqualByComparingTo("100");
+        asPortal(fixture.portalB().account().getId());
+        assertThat(quote(competitionId, 1).getTotalAmount()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void cancelPendingEntriesRecalculatesGiftsAndCanConfirmRemainingFreeEntry() {
+        var fixture = promotionFixture();
+        Long competitionId = fixture.competition().getId();
+        asPortal(fixture.portalA().account().getId());
+        var batch = registrationBatchService.submit(competitionId, batchRequest(fixture, "CANCEL", "一", "二", "三", "四"));
+        portalEntryService.cancelPortalEntry(batch.getEntries().get(1).getId());
+        var updated = registrationBatchService.getPortalBatch(batch.getId());
+        assertThat(updated.getTotalAmount()).isEqualByComparingTo("200");
+        assertThat(portalEntryService.getPortalEntry(batch.getEntries().get(3).getId()).getPayment().getAmount())
+                .isEqualByComparingTo("100");
+
+        portalEntryService.cancelPortalEntry(batch.getEntries().get(2).getId());
+        portalEntryService.cancelPortalEntry(batch.getEntries().get(3).getId());
+        updated = registrationBatchService.getPortalBatch(batch.getId());
+        assertThat(updated.getPaymentStatus()).isEqualTo(PaymentOrderStatus.PAID.name());
+        assertThat(updated.getTotalAmount()).isEqualByComparingTo("0");
+        assertThat(portalEntryService.getPortalEntry(batch.getEntries().get(0).getId()).getStatus())
+                .isEqualTo(EntryStatus.REGISTERED.name());
+    }
+
+    @Test
+    void refundingPaidGroupMemberCancelsConfirmedGiftAndKeepsUnrelatedEntries() {
+        var fixture = promotionFixture();
+        Long competitionId = fixture.competition().getId();
+        asPortal(fixture.portalA().account().getId());
+        var batch = registrationBatchService.submit(competitionId, batchRequest(fixture, "REFUND", "首款", "收费一", "收费二", "赠送"));
+        batchPaymentService.simulatePayment(batch.getPaymentOrderId());
+
+        Long paidId = batch.getEntries().get(1).getId();
+        Long giftId = batch.getEntries().get(3).getId();
+        var preview = entryRefundService.previewPortalEntryRefund(paidId);
+        assertThat(preview.getRelatedGifts()).extracting(gift -> gift.id()).containsExactly(giftId);
+        assertThat(preview.getRefundAmount()).isEqualByComparingTo("100");
+        PortalEntryRefundRequest request = new PortalEntryRefundRequest();
+        request.setReason("取消参赛");
+        assertThatThrownBy(() -> entryRefundService.requestPortalEntryRefund(paidId, request))
+                .hasMessageContaining("重新确认");
+        request.setRelatedGiftEntryIds(List.of(giftId));
+        request.setExpectedRefundAmount(preview.getRefundAmount());
+        entryRefundService.requestPortalEntryRefund(paidId, request);
+
+        var refunded = registrationBatchService.getPortalBatch(batch.getId());
+        assertThat(refunded.getRefundedAmount()).isEqualByComparingTo("100");
+        assertThat(refunded.getEntries()).extracting(entry -> entry.getStatus())
+                .containsExactly("REGISTERED", "CANCELED", "REGISTERED", "CANCELED");
+    }
+
+    @Test
+    void simultaneousFirstEntriesCanOnlyUseOneFreeRegistration() throws Exception {
+        var fixture = promotionFixture();
+        Long competitionId = fixture.competition().getId();
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var left = executor.submit(submitAfterSignal(fixture, "CONCURRENT-A", start));
+            var right = executor.submit(submitAfterSignal(fixture, "CONCURRENT-B", start));
+            start.countDown();
+            assertThat(List.of(left.get(10, TimeUnit.SECONDS).getTotalAmount(),
+                            right.get(10, TimeUnit.SECONDS).getTotalAmount()))
+                    .usingElementComparator(BigDecimal::compareTo)
+                    .containsExactlyInAnyOrder(BigDecimal.ZERO, new BigDecimal("100"));
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM entry_payment p JOIN beer_entry e ON e.id = p.beer_entry_id
+                    WHERE e.competition_id = ? AND p.promotion_type = 'FIRST_ENTRY'
+                    """, Integer.class, competitionId)).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private Callable<RegistrationBatchVO> submitAfterSignal(BeerCompetitionTestData.Fixture fixture, String key,
+                                                            CountDownLatch start) {
+        return () -> {
+            asPortal(fixture.portalA().account().getId());
+            try {
+                start.await();
+                return registrationBatchService.submit(fixture.competition().getId(), batchRequest(fixture, key, key));
+            } finally {
+                clearUser();
+            }
+        };
+    }
+
+    @Test
+    void promotionConfigurationIsSavedAndLockedWithOtherFees() {
+        var fixture = openFixture();
+        var competition = fixture.competition();
+        Long id = competition.getId();
+        jdbcTemplate.update("UPDATE competition SET status = 'DRAFT' WHERE id = ?", id);
+        asAdmin(1L);
+
+        var request = new CompetitionBaseInfoUpdateRequest();
+        request.setName(competition.getName());
+        request.setCode(competition.getCode());
+        request.setCompetitionDate(competition.getCompetitionDate());
+        request.setRegistrationStart(competition.getRegistrationStart());
+        request.setRegistrationDeadline(competition.getRegistrationDeadline());
+        request.setDescription("赛事简介");
+        request.setEntryFee(competition.getEntryFee());
+        request.setFirstEntryFree(true);
+        request.setBuyQuantity(2);
+        request.setGiftQuantity(1);
+        request.setTierPricingEnabled(true);
+        assertThatThrownBy(() -> competitionCommandService.updateBaseInfo(id, request))
+                .hasMessageContaining("只能选择一种");
+        request.setTierPricingEnabled(false);
+        var saved = competitionCommandService.updateBaseInfo(id, request);
+        assertThat(saved.getFirstEntryFree()).isTrue();
+        assertThat(saved.getBuyQuantity()).isEqualTo(2);
+        assertThat(saved.getGiftQuantity()).isEqualTo(1);
+
+        jdbcTemplate.update("UPDATE competition SET status = 'REGISTRATION_OPEN' WHERE id = ?", id);
+        request.setName(saved.getName());
+        request.setCode(saved.getCode());
+        request.setRegistrationStart(saved.getRegistrationStart());
+        request.setFirstEntryFree(false);
+        assertThatThrownBy(() -> competitionCommandService.updateBaseInfo(id, request))
+                .hasMessageContaining("报名费用规则已锁定");
+    }
+
+    private BeerCompetitionTestData.Fixture promotionFixture() {
+        var fixture = openFixture();
+        jdbcTemplate.update("UPDATE competition SET first_entry_free = 1, buy_quantity = 2, gift_quantity = 1 WHERE id = ?",
+                fixture.competition().getId());
+        return fixture;
+    }
+
+    private RegistrationBatchQuoteVO quote(Long competitionId, int count) {
+        var request = new PortalEntryBatchQuoteRequest();
+        request.setEntryCount(count);
+        return registrationBatchService.quote(competitionId, request);
     }
 
     private BeerCompetitionTestData.Fixture openFixture() {

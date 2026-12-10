@@ -18,6 +18,7 @@ public class EntryPaymentVO {
     private String status;
     private String payMethod;
     private BigDecimal amount;
+    private String promotionType;
     private String outTradeNo;
     private String wechatTransactionId;
     private Long bankTransferId;

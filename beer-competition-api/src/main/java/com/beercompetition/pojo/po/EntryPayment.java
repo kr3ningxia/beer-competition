@@ -26,6 +26,8 @@ public class EntryPayment {
     private BigDecimal pricingBaseAmount;
     private BigDecimal discountRate;
     private Integer pricingSequence;
+    private String promotionType;
+    private Integer promotionGroup;
     private String status;
     private String payMethod;
     private String outTradeNo;
