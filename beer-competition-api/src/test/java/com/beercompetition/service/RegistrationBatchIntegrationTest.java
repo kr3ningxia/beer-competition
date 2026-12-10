@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -329,8 +330,8 @@ class RegistrationBatchIntegrationTest extends IntegrationTestBase {
     void firstEntryAndRepeatableGiftsUseEarlyBirdPricesAndOnlyOneBatch() {
         var fixture = promotionFixture();
         Long competitionId = fixture.competition().getId();
-        jdbcTemplate.update("UPDATE competition SET early_bird_fee = 80, early_bird_deadline = DATE_ADD(NOW(), INTERVAL 1 HOUR) WHERE id = ?",
-                competitionId);
+        jdbcTemplate.update("UPDATE competition SET early_bird_fee = 80, early_bird_deadline = ? WHERE id = ?",
+                LocalDateTime.now().plusHours(1), competitionId);
         asPortal(fixture.portalA().account().getId());
         var quote = quote(competitionId, 7);
         assertThat(quote.getTotalAmount()).isEqualByComparingTo("320.00");
