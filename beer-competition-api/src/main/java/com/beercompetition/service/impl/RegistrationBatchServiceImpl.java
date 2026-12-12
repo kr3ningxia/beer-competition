@@ -33,9 +33,11 @@ import com.beercompetition.pojo.vo.RegistrationBatchQuoteVO;
 import com.beercompetition.pojo.vo.RegistrationBatchVO;
 import com.beercompetition.registration.entry.PortalEntryService;
 import com.beercompetition.registration.entry.PortalEntryCreationService;
+import com.beercompetition.registration.entry.RegistrationBatchSubmittedEvent;
 import com.beercompetition.registration.payment.CompetitionPricingService;
 import com.beercompetition.service.RegistrationBatchService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,6 +64,7 @@ public class RegistrationBatchServiceImpl implements RegistrationBatchService {
     private final PortalEntryCreationService portalEntryCreationService;
 
     private final CompetitionPricingService competitionPricingService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public RegistrationBatchQuoteVO quote(Long competitionId, PortalEntryBatchQuoteRequest request) {
@@ -207,6 +210,7 @@ public class RegistrationBatchServiceImpl implements RegistrationBatchService {
             batch.setStatus(RegistrationBatchStatus.PAID.name());
         }
         registrationBatchMapper.updateById(batch);
+        eventPublisher.publishEvent(new RegistrationBatchSubmittedEvent(batch.getId()));
 
         // 4) 返回包含酒款与支付订单的批次详情
         return toBatchVO(batch);

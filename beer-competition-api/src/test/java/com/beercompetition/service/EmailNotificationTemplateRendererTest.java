@@ -33,6 +33,25 @@ class EmailNotificationTemplateRendererTest {
     }
 
     @Test
+    void rendersRegistrationTemplateWithRawEntryTable() {
+        NotificationTemplate template = NotificationTemplate.builder()
+                .eventCode(NotificationEventCode.REGISTRATION_SUBMITTED.name())
+                .subject("{{competition.name}} 新报名")
+                .htmlBody("<p>{{brewery.name}}</p>{{entryTable}}")
+                .build();
+
+        renderer.validate(NotificationEventCode.REGISTRATION_SUBMITTED,
+                template.getSubject(), template.getHtmlBody());
+        String html = renderer.renderBody(template, Map.of(
+                "competition.name", "示例赛事",
+                "brewery.name", "<厂牌>",
+                "entryTable", "<table><tr><td>示例酒款</td></tr></table>"));
+
+        assertThat(html).contains("&lt;厂牌&gt;");
+        assertThat(html).contains("<table>").contains("示例酒款");
+    }
+
+    @Test
     void rejectsUnknownVariables() {
         assertThatThrownBy(() -> renderer.validate(NotificationEventCode.SAMPLE_START,
                 "{{competition.unknown}}", "<p>内容</p>"))

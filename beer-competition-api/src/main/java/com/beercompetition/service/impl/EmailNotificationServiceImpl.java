@@ -9,24 +9,31 @@ import com.beercompetition.competition.access.CompetitionAccessService;
 import com.beercompetition.mapper.AwardResultMapper;
 import com.beercompetition.mapper.BeerEntryMapper;
 import com.beercompetition.mapper.BreweryMapper;
+import com.beercompetition.mapper.CompetitionCategoryMapper;
 import com.beercompetition.mapper.CompetitionMapper;
 import com.beercompetition.mapper.CompetitionNotificationRuleMapper;
 import com.beercompetition.mapper.EmailDeliveryMapper;
 import com.beercompetition.mapper.NotificationTemplateMapper;
+import com.beercompetition.mapper.OrganizerMapper;
 import com.beercompetition.mapper.PortalAccountMapper;
+import com.beercompetition.mapper.RegistrationBatchMapper;
 import com.beercompetition.pojo.dto.NotificationRuleUpdateRequest;
 import com.beercompetition.pojo.dto.NotificationTemplateUpdateRequest;
 import com.beercompetition.pojo.dto.NotificationTestSendRequest;
 import com.beercompetition.pojo.enums.EmailDeliveryStatus;
 import com.beercompetition.pojo.enums.NotificationEventCode;
 import com.beercompetition.pojo.enums.NotificationScheduleMode;
+import com.beercompetition.pojo.enums.OrganizerType;
 import com.beercompetition.pojo.po.AwardResult;
 import com.beercompetition.pojo.po.BeerEntry;
 import com.beercompetition.pojo.po.Brewery;
 import com.beercompetition.pojo.po.Competition;
+import com.beercompetition.pojo.po.CompetitionCategory;
 import com.beercompetition.pojo.po.CompetitionNotificationRule;
 import com.beercompetition.pojo.po.EmailDelivery;
 import com.beercompetition.pojo.po.NotificationTemplate;
+import com.beercompetition.pojo.po.Organizer;
+import com.beercompetition.pojo.po.RegistrationBatch;
 import com.beercompetition.pojo.vo.CompetitionNotificationConfigVO;
 import com.beercompetition.pojo.vo.EmailDeliveryVO;
 import com.beercompetition.pojo.vo.NotificationRecipientRow;
@@ -45,16 +52,22 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.util.HtmlUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -65,6 +78,10 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
     private static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final String DEFAULT_SEND_TIME = "10:00";
     private static final int RESULT_VERSION = 1;
+    private static final String RECIPIENT_PORTAL = "PORTAL_ACCOUNT";
+    private static final String RECIPIENT_CUSTOM = "CUSTOM_EMAIL";
+    private static final int MAX_RECIPIENTS = 10;
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
     private final CompetitionAccessService competitionAccessService;
     private final CompetitionMapper competitionMapper;
@@ -75,6 +92,9 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
     private final BreweryMapper breweryMapper;
     private final BeerEntryMapper beerEntryMapper;
     private final AwardResultMapper awardResultMapper;
+    private final OrganizerMapper organizerMapper;
+    private final RegistrationBatchMapper registrationBatchMapper;
+    private final CompetitionCategoryMapper competitionCategoryMapper;
     private final EmailSender emailSender;
     private final EmailNotificationTemplateRenderer templateRenderer;
     private final EmailNotificationProperties properties;
@@ -191,6 +211,9 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
             for (CompetitionNotificationRule rule : ruleMapper.selectList(new LambdaQueryWrapper<CompetitionNotificationRule>()
                     .eq(CompetitionNotificationRule::getCompetitionId, competition.getId())
                     .eq(CompetitionNotificationRule::getEnabled, 1))) {
+                if (NotificationScheduleMode.IMMEDIATE.name().equals(rule.getScheduleMode())) {
+                    continue;
+                }
                 LocalDateTime dueTime = resolveDueTime(competition, rule);
                 if (dueTime == null || dueTime.isAfter(now)) {
                     continue;
@@ -203,18 +226,26 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
 
     @Override
     public int sendPendingEmails(LocalDateTime now) {
-        if (!properties.isEnabled()) {
+        boolean globalEnabled = properties.isEnabled();
+        boolean registrationEnabled = properties.isRegistrationNotificationEnabled();
+        if (!globalEnabled && !registrationEnabled) {
             return 0;
         }
         LocalDateTime staleBefore = now.minusMinutes(10);
         recoverStaleDeliveries(now, staleBefore);
-        List<EmailDelivery> candidates = deliveryMapper.selectList(new LambdaQueryWrapper<EmailDelivery>()
+        LambdaQueryWrapper<EmailDelivery> wrapper = new LambdaQueryWrapper<EmailDelivery>()
                 .in(EmailDelivery::getStatus, EmailDeliveryStatus.PENDING.name(), EmailDeliveryStatus.RETRY_WAITING.name())
                 .le(EmailDelivery::getScheduledTime, now)
                 .and(next -> next.isNull(EmailDelivery::getNextRetryTime)
-                        .or().le(EmailDelivery::getNextRetryTime, now))
-                .orderByAsc(EmailDelivery::getScheduledTime)
-                .last("LIMIT " + Math.max(1, properties.getBatchSize())));
+                        .or().le(EmailDelivery::getNextRetryTime, now));
+        if (!globalEnabled) {
+            // 厂商定时通知关闭时，只发送独立开启的新报名提醒
+            wrapper.eq(EmailDelivery::getRecipientType, RECIPIENT_CUSTOM)
+                    .eq(EmailDelivery::getEventCode, NotificationEventCode.REGISTRATION_SUBMITTED.name());
+        }
+        wrapper.orderByAsc(EmailDelivery::getScheduledTime)
+                .last("LIMIT " + Math.max(1, properties.getBatchSize()));
+        List<EmailDelivery> candidates = deliveryMapper.selectList(wrapper);
         int sent = 0;
         for (EmailDelivery candidate : candidates) {
             if (!claim(candidate, now)) {
@@ -238,6 +269,85 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
         return sent;
     }
 
+    @Override
+    public int enqueueRegistrationSubmitted(Long batchId) {
+        if (batchId == null) {
+            return 0;
+        }
+        if (!properties.isEnabled() && !properties.isRegistrationNotificationEnabled()) {
+            return 0;
+        }
+        RegistrationBatch batch = registrationBatchMapper.selectById(batchId);
+        if (batch == null) {
+            return 0;
+        }
+        Competition competition = competitionMapper.selectById(batch.getCompetitionId());
+        if (competition == null) {
+            return 0;
+        }
+        ensureDefaultConfiguration(competition);
+        CompetitionNotificationRule rule = findRule(competition.getId(),
+                NotificationEventCode.REGISTRATION_SUBMITTED);
+        if (rule == null || !Integer.valueOf(1).equals(rule.getEnabled())) {
+            return 0;
+        }
+        NotificationTemplate template = templateFor(competition.getId(),
+                NotificationEventCode.REGISTRATION_SUBMITTED);
+        if (template == null) {
+            return 0;
+        }
+        List<String> recipients = resolveRegistrationRecipients(competition, rule);
+        if (recipients.isEmpty()) {
+            log.info("Skip registration notification without recipients, competitionId={}, batchId={}",
+                    competition.getId(), batchId);
+            return 0;
+        }
+
+        Brewery brewery = breweryMapper.selectById(batch.getBreweryId());
+        List<BeerEntry> entries = beerEntryMapper.selectList(new LambdaQueryWrapper<BeerEntry>()
+                .eq(BeerEntry::getRegistrationBatchId, batchId)
+                .eq(BeerEntry::getDeletedFlag, 0)
+                .ne(BeerEntry::getStatus, "CANCELED")
+                .orderByAsc(BeerEntry::getId));
+        Map<Long, String> categoryNames = competitionCategoryMapper.selectList(
+                        new LambdaQueryWrapper<CompetitionCategory>()
+                                .eq(CompetitionCategory::getCompetitionId, competition.getId()))
+                .stream().collect(Collectors.toMap(CompetitionCategory::getId, CompetitionCategory::getName,
+                        (left, right) -> left));
+        Map<String, String> variables = buildRegistrationVariables(competition, batch, brewery, entries, categoryNames);
+        String subject = templateRenderer.renderSubject(template, variables);
+        String htmlBody = templateRenderer.renderBody(template, variables);
+        LocalDateTime now = LocalDateTime.now();
+        int inserted = 0;
+        for (String email : recipients) {
+            try {
+                EmailDelivery delivery = EmailDelivery.builder()
+                        .competitionId(competition.getId())
+                        .eventCode(NotificationEventCode.REGISTRATION_SUBMITTED.name())
+                        .recipientType(RECIPIENT_CUSTOM)
+                        .recipientAccountId(null)
+                        .recipientEmailEnc(piiService.encrypt(email))
+                        .recipientEmailHash(piiService.hashEmail(email))
+                        .dedupKey("BATCH:" + batchId)
+                        .resultVersion(RESULT_VERSION)
+                        .subjectSnapshot(subject)
+                        .htmlBodySnapshot(htmlBody)
+                        .scheduledTime(now)
+                        .status(EmailDeliveryStatus.PENDING.name())
+                        .attemptCount(0)
+                        .build();
+                deliveryMapper.insert(delivery);
+                inserted++;
+            } catch (DuplicateKeyException ignored) {
+                // 同一批次重复事件只保留一封
+            } catch (RuntimeException ex) {
+                log.warn("Failed to enqueue registration notification, batchId={}, email={}",
+                        batchId, piiService.maskEmail(email), ex);
+            }
+        }
+        return inserted;
+    }
+
     private void ensureDefaultConfiguration(Competition competition) {
         for (NotificationEventCode eventCode : NotificationEventCode.values()) {
             NotificationTemplate template = latestTemplate(eventCode);
@@ -247,14 +357,20 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
             }
             CompetitionNotificationRule rule = findRule(competition.getId(), eventCode);
             if (rule == null) {
+                boolean registrationEvent = eventCode == NotificationEventCode.REGISTRATION_SUBMITTED;
+                String defaultRecipient = registrationEvent ? defaultOrganizerRecipient(competition) : null;
                 ruleMapper.insert(CompetitionNotificationRule.builder()
                         .competitionId(competition.getId())
                         .eventCode(eventCode.name())
-                        .enabled(1)
-                        .scheduleMode(eventCode == NotificationEventCode.RESULT_PUBLISHED
+                        .enabled(!registrationEvent || StringUtils.hasText(defaultRecipient) ? 1 : 0)
+                        .recipientType(registrationEvent ? RECIPIENT_CUSTOM : RECIPIENT_PORTAL)
+                        .recipientEmails(defaultRecipient)
+                        .scheduleMode(registrationEvent
+                                ? NotificationScheduleMode.IMMEDIATE.name()
+                                : eventCode == NotificationEventCode.RESULT_PUBLISHED
                                 ? NotificationScheduleMode.AFTER_EVENT.name() : NotificationScheduleMode.RELATIVE.name())
                         .scheduledAt(null)
-                        .offsetMinutes(eventCode.getDefaultOffsetMinutes())
+                        .offsetMinutes(registrationEvent ? 0 : eventCode.getDefaultOffsetMinutes())
                         .sendTime(DEFAULT_SEND_TIME)
                         .timezone("Asia/Shanghai")
                         .templateId(template.getId())
@@ -290,7 +406,7 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
                 .status(competition.getStatus())
                 .rules(rules)
                 .templates(templateVOs)
-                .stats(buildStats(competition.getId()))
+                .stats(buildStats(competition))
                 .previewVariables(buildVariables(competition, null, NotificationEventCode.SAMPLE_START, true))
                 .build();
     }
@@ -298,11 +414,17 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
     private NotificationRuleVO toRuleVO(CompetitionNotificationRule rule, Competition competition,
                                         NotificationTemplate template) {
         NotificationEventCode eventCode = NotificationEventCode.parse(rule.getEventCode());
+        String triggerDescription = NotificationScheduleMode.IMMEDIATE.name().equals(rule.getScheduleMode())
+                ? "提交报名后立即发送" : describeTrigger(resolveDueTime(competition, rule));
         return NotificationRuleVO.builder()
                 .id(rule.getId())
                 .eventCode(rule.getEventCode())
                 .eventLabel(eventCode.getLabel())
                 .enabled(Integer.valueOf(1).equals(rule.getEnabled()))
+                .recipientType(StringUtils.hasText(rule.getRecipientType()) ? rule.getRecipientType() : RECIPIENT_PORTAL)
+                .recipientEmails(rule.getRecipientEmails())
+                .defaultRecipient(eventCode == NotificationEventCode.REGISTRATION_SUBMITTED
+                        ? defaultOrganizerRecipient(competition) : null)
                 .scheduleMode(rule.getScheduleMode())
                 .scheduledAt(rule.getScheduledAt())
                 .offsetMinutes(rule.getOffsetMinutes())
@@ -310,7 +432,7 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
                 .timezone(rule.getTimezone())
                 .templateId(rule.getTemplateId())
                 .templateVersion(template == null ? null : template.getVersion())
-                .nextTriggerDescription(describeTrigger(resolveDueTime(competition, rule)))
+                .nextTriggerDescription(triggerDescription)
                 .build();
     }
 
@@ -329,21 +451,35 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
                 .build();
     }
 
-    private NotificationStatsVO buildStats(Long competitionId) {
-        List<NotificationRecipientRow> recipients = portalAccountMapper.selectNotificationRecipients(competitionId);
-        Map<String, Integer> counts = new HashMap<>();
-        deliveryMapper.selectList(new LambdaQueryWrapper<EmailDelivery>().eq(EmailDelivery::getCompetitionId, competitionId))
-                .forEach(item -> counts.merge(item.getStatus(), 1, Integer::sum));
+    private NotificationStatsVO buildStats(Competition competition) {
+        List<NotificationRecipientRow> recipients = portalAccountMapper.selectNotificationRecipients(competition.getId());
+        Map<String, Integer> vendorCounts = new HashMap<>();
+        Map<String, Integer> organizerCounts = new HashMap<>();
+        deliveryMapper.selectList(new LambdaQueryWrapper<EmailDelivery>()
+                        .eq(EmailDelivery::getCompetitionId, competition.getId()))
+                .forEach(item -> {
+                    Map<String, Integer> counts = RECIPIENT_CUSTOM.equals(item.getRecipientType())
+                            ? organizerCounts : vendorCounts;
+                    counts.merge(item.getStatus(), 1, Integer::sum);
+                });
         int withEmail = (int) recipients.stream().filter(item -> StringUtils.hasText(item.getEmailEnc())).count();
+        int organizerRecipients = resolveRegistrationRecipients(competition,
+                findRule(competition.getId(), NotificationEventCode.REGISTRATION_SUBMITTED)).size();
         return NotificationStatsVO.builder()
                 .recipientCount(recipients.size())
                 .emailRecipientCount(withEmail)
                 .missingEmailCount(recipients.size() - withEmail)
-                .pendingCount(counts.getOrDefault(EmailDeliveryStatus.PENDING.name(), 0))
-                .sentCount(counts.getOrDefault(EmailDeliveryStatus.SENT.name(), 0))
-                .retryingCount(counts.getOrDefault(EmailDeliveryStatus.RETRY_WAITING.name(), 0))
-                .failedCount(counts.getOrDefault(EmailDeliveryStatus.FAILED.name(), 0))
-                .skippedCount(counts.getOrDefault(EmailDeliveryStatus.SKIPPED.name(), 0))
+                .pendingCount(vendorCounts.getOrDefault(EmailDeliveryStatus.PENDING.name(), 0))
+                .sentCount(vendorCounts.getOrDefault(EmailDeliveryStatus.SENT.name(), 0))
+                .retryingCount(vendorCounts.getOrDefault(EmailDeliveryStatus.RETRY_WAITING.name(), 0))
+                .failedCount(vendorCounts.getOrDefault(EmailDeliveryStatus.FAILED.name(), 0))
+                .skippedCount(vendorCounts.getOrDefault(EmailDeliveryStatus.SKIPPED.name(), 0))
+                .organizerRecipientCount(organizerRecipients)
+                .organizerPendingCount(organizerCounts.getOrDefault(EmailDeliveryStatus.PENDING.name(), 0)
+                        + organizerCounts.getOrDefault(EmailDeliveryStatus.RETRY_WAITING.name(), 0)
+                        + organizerCounts.getOrDefault(EmailDeliveryStatus.SENDING.name(), 0))
+                .organizerSentCount(organizerCounts.getOrDefault(EmailDeliveryStatus.SENT.name(), 0))
+                .organizerFailedCount(organizerCounts.getOrDefault(EmailDeliveryStatus.FAILED.name(), 0))
                 .build();
     }
 
@@ -363,9 +499,11 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
             EmailDelivery delivery = EmailDelivery.builder()
                     .competitionId(competition.getId())
                     .eventCode(eventCode.name())
+                    .recipientType(RECIPIENT_PORTAL)
                     .recipientAccountId(recipient.getAccountId())
                     .recipientEmailEnc(recipient.getEmailEnc())
                     .recipientEmailHash(recipient.getEmailHash())
+                    .dedupKey("ACCOUNT:" + recipient.getAccountId() + ":" + RESULT_VERSION)
                     .resultVersion(RESULT_VERSION)
                     .subjectSnapshot(templateRenderer.renderSubject(template, variables))
                     .htmlBodySnapshot(templateRenderer.renderBody(template, variables))
@@ -442,10 +580,83 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
         String portalUrl = trimTrailingSlash(properties.getPortalBaseUrl()) + "/portal";
         variables.put("portalUrl", portalUrl);
         variables.put("resultUrl", portalUrl + "/results");
+        variables.put("competition.id", String.valueOf(competition.getId()));
+        variables.put("brewery.name", "示例厂牌");
+        variables.put("brewery.contact", "示例联系人");
+        variables.put("batch.no", "RB示例批次");
+        variables.put("batch.entryCount", "2");
+        variables.put("batch.totalAmount", "¥0.00");
+        variables.put("batch.submittedAt", formatDateTime(LocalDateTime.now(), "-"));
+        variables.put("entryTable", sampleEntryTable());
+        variables.put("adminEntriesUrl", adminEntriesUrl(competition));
         if (eventCode == NotificationEventCode.RESULT_PUBLISHED) {
             variables.put("resultTable", test ? sampleResultTable() : buildResultTable(competition, recipient));
         }
         return variables;
+    }
+
+    private Map<String, String> buildRegistrationVariables(Competition competition,
+                                                            RegistrationBatch batch,
+                                                            Brewery brewery,
+                                                            List<BeerEntry> entries,
+                                                            Map<Long, String> categoryNames) {
+        Map<String, String> variables = buildVariables(competition, null,
+                NotificationEventCode.REGISTRATION_SUBMITTED, false);
+        variables.put("competition.id", String.valueOf(competition.getId()));
+        variables.put("brewery.name", brewery == null ? "未知厂牌" : value(brewery.getCompanyName(), "未知厂牌"));
+        variables.put("brewery.contact", brewery == null ? "-" : value(brewery.getContactName(), "-"));
+        variables.put("batch.no", value(batch.getBatchNo(), "-"));
+        variables.put("batch.entryCount", String.valueOf(entries == null ? 0 : entries.size()));
+        variables.put("batch.totalAmount", formatMoney(batch.getTotalAmount()));
+        variables.put("batch.submittedAt", formatDateTime(batch.getCreateTime(), "-"));
+        variables.put("entryTable", buildEntryTable(entries, categoryNames));
+        variables.put("adminEntriesUrl", adminEntriesUrl(competition));
+        return variables;
+    }
+
+    private String buildEntryTable(List<BeerEntry> entries, Map<Long, String> categoryNames) {
+        if (entries == null || entries.isEmpty()) {
+            return "<p style=\"padding:14px;background:#f4f1e9\">本批次暂无酒款明细。</p>";
+        }
+        StringBuilder html = new StringBuilder("<table style=\"width:100%;border-collapse:collapse;margin:20px 0\">")
+                .append("<tr style=\"background:#eef5ef\"><th style=\"padding:10px;text-align:left\">酒款</th>")
+                .append("<th style=\"padding:10px;text-align:left\">组别</th>")
+                .append("<th style=\"padding:10px;text-align:left\">风格</th>")
+                .append("<th style=\"padding:10px;text-align:left\">ABV</th></tr>");
+        for (BeerEntry entry : entries) {
+            String category = categoryNames.getOrDefault(entry.getCategoryId(), "-");
+            html.append("<tr><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">")
+                    .append(HtmlUtils.htmlEscape(value(entry.getName(), "未命名酒款")))
+                    .append("</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">")
+                    .append(HtmlUtils.htmlEscape(category))
+                    .append("</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">")
+                    .append(HtmlUtils.htmlEscape(value(entry.getStyle(), "-")))
+                    .append("</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">")
+                    .append(entry.getAbv() == null ? "-" : entry.getAbv().stripTrailingZeros().toPlainString())
+                    .append("</td></tr>");
+        }
+        return html.append("</table>").toString();
+    }
+
+    private String sampleEntryTable() {
+        return "<table style=\"width:100%;border-collapse:collapse;margin:20px 0\">"
+                + "<tr style=\"background:#eef5ef\"><th style=\"padding:10px;text-align:left\">酒款</th>"
+                + "<th style=\"padding:10px;text-align:left\">组别</th><th style=\"padding:10px;text-align:left\">风格</th>"
+                + "<th style=\"padding:10px;text-align:left\">ABV</th></tr>"
+                + "<tr><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">示例酒款</td>"
+                + "<td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">综合拉格</td>"
+                + "<td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">捷克式琥珀拉格</td>"
+                + "<td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">5.4</td></tr></table>";
+    }
+
+    private String adminEntriesUrl(Competition competition) {
+        return trimTrailingSlash(properties.getPortalBaseUrl())
+                + "/admin/entries?competitionId=" + competition.getId();
+    }
+
+    private String formatMoney(BigDecimal amount) {
+        return "¥" + (amount == null ? BigDecimal.ZERO : amount)
+                .setScale(2, RoundingMode.HALF_UP).toPlainString();
     }
 
     private String buildResultTable(Competition competition, NotificationRecipientRow recipient) {
@@ -486,6 +697,9 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
 
     private LocalDateTime resolveDueTime(Competition competition, CompetitionNotificationRule rule) {
         NotificationEventCode eventCode = NotificationEventCode.parse(rule.getEventCode());
+        if (eventCode == NotificationEventCode.REGISTRATION_SUBMITTED) {
+            return null;
+        }
         NotificationScheduleMode mode = parseScheduleMode(rule.getScheduleMode());
         if (eventCode == NotificationEventCode.RESULT_PUBLISHED) {
             if (!"PUBLISHED".equals(competition.getStatus())) {
@@ -514,6 +728,10 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
     private void applyRuleUpdate(CompetitionNotificationRule rule, NotificationRuleUpdateRequest request,
                                  NotificationEventCode eventCode) {
         NotificationScheduleMode mode = parseScheduleMode(request.getScheduleMode());
+        if (eventCode == NotificationEventCode.REGISTRATION_SUBMITTED) {
+            applyRegistrationRuleUpdate(rule, request, mode);
+            return;
+        }
         if (mode == NotificationScheduleMode.FIXED && request.getScheduledAt() == null) {
             throw new BaseException("固定时间模式必须填写发送时间");
         }
@@ -527,17 +745,45 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
             throw new BaseException("发送时间格式应为 HH:mm");
         }
         rule.setEnabled(Boolean.TRUE.equals(request.getEnabled()) ? 1 : 0);
+        rule.setRecipientType(RECIPIENT_PORTAL);
+        rule.setRecipientEmails(null);
         rule.setScheduleMode(mode.name());
         rule.setScheduledAt(request.getScheduledAt());
         rule.setOffsetMinutes(request.getOffsetMinutes() == null ? eventCode.getDefaultOffsetMinutes() : request.getOffsetMinutes());
         rule.setSendTime(StringUtils.hasText(request.getSendTime()) ? request.getSendTime() : DEFAULT_SEND_TIME);
-        if (request.getTemplateId() != null) {
-            NotificationTemplate template = templateMapper.selectById(request.getTemplateId());
-            if (template == null || !eventCode.name().equals(template.getEventCode())) {
-                throw new BaseException("选择的邮件模板与通知类型不匹配");
-            }
-            rule.setTemplateId(request.getTemplateId());
+        applyTemplateSelection(rule, request, eventCode);
+    }
+
+    private void applyRegistrationRuleUpdate(CompetitionNotificationRule rule, NotificationRuleUpdateRequest request,
+                                             NotificationScheduleMode mode) {
+        if (mode != NotificationScheduleMode.IMMEDIATE) {
+            throw new BaseException("新报名提醒仅支持提交后立即发送");
         }
+        List<String> recipients = normalizeRecipients(request.getRecipientEmails());
+        boolean enabled = Boolean.TRUE.equals(request.getEnabled());
+        if (enabled && recipients.isEmpty()) {
+            throw new BaseException("请填写新报名提醒的收件邮箱");
+        }
+        rule.setEnabled(enabled ? 1 : 0);
+        rule.setRecipientType(RECIPIENT_CUSTOM);
+        rule.setRecipientEmails(recipients.isEmpty() ? null : String.join(",", recipients));
+        rule.setScheduleMode(NotificationScheduleMode.IMMEDIATE.name());
+        rule.setScheduledAt(null);
+        rule.setOffsetMinutes(0);
+        rule.setSendTime(DEFAULT_SEND_TIME);
+        applyTemplateSelection(rule, request, NotificationEventCode.REGISTRATION_SUBMITTED);
+    }
+
+    private void applyTemplateSelection(CompetitionNotificationRule rule, NotificationRuleUpdateRequest request,
+                                        NotificationEventCode eventCode) {
+        if (request.getTemplateId() == null) {
+            return;
+        }
+        NotificationTemplate template = templateMapper.selectById(request.getTemplateId());
+        if (template == null || !eventCode.name().equals(template.getEventCode())) {
+            throw new BaseException("选择的邮件模板与通知类型不匹配");
+        }
+        rule.setTemplateId(request.getTemplateId());
     }
 
     private Competition requireCompetition(Long competitionId, boolean checkAccess) {
@@ -611,8 +857,61 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
         }
     }
 
+    private List<String> normalizeRecipients(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return List.of();
+        }
+        LinkedHashSet<String> recipients = new LinkedHashSet<>();
+        for (String item : raw.split("[,;，；\\s]+")) {
+            String email = item.trim().toLowerCase(Locale.ROOT);
+            if (!StringUtils.hasText(email)) {
+                continue;
+            }
+            if (!EMAIL_PATTERN.matcher(email).matches()) {
+                throw new BaseException("收件邮箱格式不正确：" + email);
+            }
+            recipients.add(email);
+        }
+        if (recipients.size() > MAX_RECIPIENTS) {
+            throw new BaseException("收件邮箱最多填写" + MAX_RECIPIENTS + "个");
+        }
+        return new ArrayList<>(recipients);
+    }
+
+    private List<String> resolveRegistrationRecipients(Competition competition, CompetitionNotificationRule rule) {
+        if (competition == null) {
+            return List.of();
+        }
+        try {
+            List<String> configured = rule == null ? List.of() : normalizeRecipients(rule.getRecipientEmails());
+            if (!configured.isEmpty()) {
+                return configured;
+            }
+            String fallback = defaultOrganizerRecipient(competition);
+            return StringUtils.hasText(fallback) ? normalizeRecipients(fallback) : List.of();
+        } catch (BaseException ex) {
+            log.warn("Invalid registration notification recipients, competitionId={}, reason={}",
+                    competition.getId(), ex.getMessage());
+            return List.of();
+        }
+    }
+
+    private String defaultOrganizerRecipient(Competition competition) {
+        if (competition == null || competition.getOrganizerId() == null
+                || !StringUtils.hasText(properties.getOrganizerDefaultRecipient())) {
+            return null;
+        }
+        Organizer organizer = organizerMapper.selectById(competition.getOrganizerId());
+        return organizer != null && OrganizerType.PLATFORM.name().equals(organizer.getOrganizerType())
+                ? properties.getOrganizerDefaultRecipient().trim() : null;
+    }
+
     private EmailDeliveryVO toDeliveryVO(EmailDelivery delivery) {
-        String recipientName = delivery.getRecipientAccountId() == null ? "-" : recipientName(delivery.getRecipientAccountId());
+        String recipientType = StringUtils.hasText(delivery.getRecipientType())
+                ? delivery.getRecipientType() : RECIPIENT_PORTAL;
+        String recipientName = RECIPIENT_CUSTOM.equals(recipientType)
+                ? "赛事主办方"
+                : delivery.getRecipientAccountId() == null ? "-" : recipientName(delivery.getRecipientAccountId());
         EmailDeliveryStatus status;
         try {
             status = EmailDeliveryStatus.valueOf(delivery.getStatus());
@@ -629,6 +928,7 @@ public class EmailNotificationServiceImpl implements EmailNotificationService {
                 .id(delivery.getId())
                 .eventCode(delivery.getEventCode())
                 .eventLabel(NotificationEventCode.parse(delivery.getEventCode()).getLabel())
+                .recipientType(recipientType)
                 .recipientName(recipientName)
                 .recipientEmail(email)
                 .subject(delivery.getSubjectSnapshot())

@@ -15,4 +15,8 @@ public class NotificationStatsVO {
     private Integer retryingCount;
     private Integer failedCount;
     private Integer skippedCount;
+    private Integer organizerRecipientCount;
+    private Integer organizerPendingCount;
+    private Integer organizerSentCount;
+    private Integer organizerFailedCount;
 }

@@ -10,6 +10,7 @@ import com.beercompetition.registration.payment.EntryPaymentAdminService;
 import com.beercompetition.registration.refund.EntryRefundService;
 import com.beercompetition.pojo.dto.AdminBankTransferProcessRequest;
 import com.beercompetition.pojo.dto.AdminEntryStatusRequest;
+import com.beercompetition.pojo.dto.NotificationRuleUpdateRequest;
 import com.beercompetition.pojo.dto.PortalEntryBatchQuoteRequest;
 import com.beercompetition.pojo.dto.PortalEntryBatchSubmitRequest;
 import com.beercompetition.pojo.dto.PortalEntryRefundRequest;
@@ -21,8 +22,10 @@ import com.beercompetition.pojo.enums.EntryPaymentStatus;
 import com.beercompetition.pojo.enums.EntryStatus;
 import com.beercompetition.pojo.enums.PaymentOrderStatus;
 import com.beercompetition.pojo.enums.RegistrationBatchStatus;
+import com.beercompetition.properties.EmailNotificationProperties;
 import com.beercompetition.testsupport.BeerCompetitionTestData;
 import com.beercompetition.testsupport.IntegrationTestBase;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -68,6 +71,49 @@ class RegistrationBatchIntegrationTest extends IntegrationTestBase {
 
     @Autowired
     private WechatPaymentService wechatPaymentService;
+
+    @Autowired
+    private EmailNotificationService emailNotificationService;
+
+    @Autowired
+    private EmailNotificationProperties emailNotificationProperties;
+
+    @AfterEach
+    void resetEmailNotificationProperties() {
+        emailNotificationProperties.setRegistrationNotificationEnabled(false);
+    }
+
+    @Test
+    void batchSubmitEnqueuesOrganizerRegistrationEmailOnce() {
+        BeerCompetitionTestData.Fixture fixture = openFixture();
+        Long competitionId = fixture.competition().getId();
+        asAdmin(1L);
+        emailNotificationService.getConfiguration(competitionId);
+        NotificationRuleUpdateRequest rule = new NotificationRuleUpdateRequest();
+        rule.setEventCode("REGISTRATION_SUBMITTED");
+        rule.setEnabled(true);
+        rule.setScheduleMode("IMMEDIATE");
+        rule.setRecipientEmails("ops-test@example.com");
+        emailNotificationService.updateRule(competitionId, rule);
+        emailNotificationProperties.setRegistrationNotificationEnabled(true);
+
+        asPortal(fixture.portalA().account().getId());
+        var batch = registrationBatchService.submit(competitionId,
+                batchRequest(fixture, "EMAIL-1", "邮件酒款甲", "邮件酒款乙"));
+
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM email_delivery WHERE competition_id = ? AND event_code = 'REGISTRATION_SUBMITTED'",
+                Integer.class, competitionId);
+        assertThat(count).isEqualTo(1);
+        String dedupKey = jdbcTemplate.queryForObject(
+                "SELECT dedup_key FROM email_delivery WHERE competition_id = ? AND event_code = 'REGISTRATION_SUBMITTED'",
+                String.class, competitionId);
+        assertThat(dedupKey).isEqualTo("BATCH:" + batch.getId());
+        assertThat(emailNotificationService.enqueueRegistrationSubmitted(batch.getId())).isZero();
+
+        jdbcTemplate.update("DELETE FROM email_delivery WHERE competition_id = ?", competitionId);
+        jdbcTemplate.update("DELETE FROM competition_notification_rule WHERE competition_id = ?", competitionId);
+    }
 
     @Test
     void batchSubmitIsIdempotentAndSupportsPaymentAndSingleEntryRefund() {

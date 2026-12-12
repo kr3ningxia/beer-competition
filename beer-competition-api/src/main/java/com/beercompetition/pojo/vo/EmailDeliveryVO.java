@@ -12,6 +12,7 @@ public class EmailDeliveryVO {
     private Long id;
     private String eventCode;
     private String eventLabel;
+    private String recipientType;
     private String recipientName;
     private String recipientEmail;
     private String subject;

@@ -23,4 +23,6 @@ public class NotificationRuleUpdateRequest {
     @Size(min = 5, max = 5, message = "发送时间格式不正确")
     private String sendTime;
     private Long templateId;
+    @Size(max = 500, message = "收件邮箱不能超过500个字符")
+    private String recipientEmails;
 }

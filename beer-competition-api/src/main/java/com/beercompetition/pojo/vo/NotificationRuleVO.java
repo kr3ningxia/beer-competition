@@ -13,6 +13,9 @@ public class NotificationRuleVO {
     private String eventCode;
     private String eventLabel;
     private Boolean enabled;
+    private String recipientType;
+    private String recipientEmails;
+    private String defaultRecipient;
     private String scheduleMode;
     private LocalDateTime scheduledAt;
     private Integer offsetMinutes;

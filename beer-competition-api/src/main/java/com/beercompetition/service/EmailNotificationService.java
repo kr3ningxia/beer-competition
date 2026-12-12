@@ -27,4 +27,6 @@ public interface EmailNotificationService {
     int generateScheduledNotifications(LocalDateTime now);
 
     int sendPendingEmails(LocalDateTime now);
+
+    int enqueueRegistrationSubmitted(Long batchId);
 }

@@ -41,11 +41,18 @@ public class EmailNotificationTemplateRenderer {
             "entryCount", "pendingDeliveryCount", "resultUrl", "portalUrl");
 
     public NotificationTemplate defaultTemplate(NotificationEventCode eventCode) {
-        boolean result = eventCode == NotificationEventCode.RESULT_PUBLISHED;
-        String subject = result
-                ? "{{competition.name}} 结果已公布"
-                : "{{competition.name}} 送样提醒｜请在 {{sample.arrivalDeadline}} 前寄送";
-        String body = result ? resultBody() : sampleBody(eventCode);
+        String subject;
+        String body;
+        if (eventCode == NotificationEventCode.REGISTRATION_SUBMITTED) {
+            subject = "【新报名】{{competition.name}} · {{brewery.name}} 提交 {{batch.entryCount}} 款";
+            body = registrationBody();
+        } else if (eventCode == NotificationEventCode.RESULT_PUBLISHED) {
+            subject = "{{competition.name}} 结果已公布";
+            body = resultBody();
+        } else {
+            subject = "{{competition.name}} 送样提醒｜请在 {{sample.arrivalDeadline}} 前寄送";
+            body = sampleBody(eventCode);
+        }
         return NotificationTemplate.builder()
                 .eventCode(eventCode.name())
                 .name(eventCode.getLabel())
@@ -57,6 +64,11 @@ public class EmailNotificationTemplateRenderer {
     }
 
     public List<String> availableVariables(NotificationEventCode eventCode) {
+        if (eventCode == NotificationEventCode.REGISTRATION_SUBMITTED) {
+            return new ArrayList<>(List.of("competition.name", "competition.code", "competition.id",
+                    "brewery.name", "brewery.contact", "batch.no", "batch.entryCount",
+                    "batch.totalAmount", "batch.submittedAt", "entryTable", "adminEntriesUrl", "portalUrl"));
+        }
         LinkedHashSet<String> variables = new LinkedHashSet<>(COMMON_VARIABLES);
         if (eventCode == NotificationEventCode.RESULT_PUBLISHED) {
             variables.add("resultTable");
@@ -116,7 +128,8 @@ public class EmailNotificationTemplateRenderer {
         while (matcher.find()) {
             String key = matcher.group(1);
             String value = variables.getOrDefault(key, "");
-            String replacement = html && "resultTable".equals(key) ? value : (html ? HtmlUtils.htmlEscape(value) : value);
+            boolean rawHtml = "resultTable".equals(key) || "entryTable".equals(key);
+            String replacement = html && rawHtml ? value : (html ? HtmlUtils.htmlEscape(value) : value);
             matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
         }
         matcher.appendTail(result);
@@ -139,6 +152,23 @@ public class EmailNotificationTemplateRenderer {
                 + "<p style=\"padding:14px 16px;background:#eef5ef;color:#2f5e42\">当前待寄送 {{pendingDeliveryCount}} 款，请核对外箱标识和物流信息。</p>"
                 + "<p>{{delivery.note}}</p><p style=\"color:#7a827d;font-size:13px\">如已完成寄送，可忽略本提醒。登录啤酒事务局赛事平台可查看报名与送样状态。</p>"
                 + "<p><a href=\"{{portalUrl}}\" style=\"display:inline-block;padding:11px 18px;color:#fff;background:#2f7651;text-decoration:none\">进入啤酒事务局赛事平台</a></p></div>";
+    }
+
+    private String registrationBody() {
+        return "<div style=\"max-width:700px;margin:0 auto;padding:28px;font-family:Arial,'Microsoft YaHei',sans-serif;color:#25343a;line-height:1.8;background:#fffdf7\">"
+                + "<div style=\"border-bottom:3px solid #c28a2c;padding-bottom:16px\"><span style=\"font-size:12px;letter-spacing:2px;color:#2f7651\">BEER MATTERS</span><h1 style=\"margin:8px 0 0;color:#263b31;font-size:25px\">收到新报名</h1></div>"
+                + "<p>赛事后台收到一笔新的报名，请及时核对报名信息和付款状态。</p>"
+                + "<table style=\"width:100%;border-collapse:collapse;margin:20px 0\">"
+                + "<tr><td style=\"padding:10px;border-bottom:1px solid #e8e2d6;color:#68736d\">赛事</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">{{competition.name}}</td></tr>"
+                + "<tr><td style=\"padding:10px;border-bottom:1px solid #e8e2d6;color:#68736d\">厂牌</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">{{brewery.name}}</td></tr>"
+                + "<tr><td style=\"padding:10px;border-bottom:1px solid #e8e2d6;color:#68736d\">联系人</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">{{brewery.contact}}</td></tr>"
+                + "<tr><td style=\"padding:10px;border-bottom:1px solid #e8e2d6;color:#68736d\">报名批次</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">{{batch.no}}</td></tr>"
+                + "<tr><td style=\"padding:10px;border-bottom:1px solid #e8e2d6;color:#68736d\">提交款数</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">{{batch.entryCount}} 款</td></tr>"
+                + "<tr><td style=\"padding:10px;border-bottom:1px solid #e8e2d6;color:#68736d\">应付金额</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">{{batch.totalAmount}}</td></tr>"
+                + "<tr><td style=\"padding:10px;border-bottom:1px solid #e8e2d6;color:#68736d\">提交时间</td><td style=\"padding:10px;border-bottom:1px solid #e8e2d6\">{{batch.submittedAt}}</td></tr>"
+                + "</table>{{entryTable}}"
+                + "<p style=\"color:#7a827d;font-size:13px\">登录赛事后台可查看完整报名信息、联系方式和付款状态。</p>"
+                + "<p><a href=\"{{adminEntriesUrl}}\" style=\"display:inline-block;padding:11px 18px;color:#fff;background:#2f7651;text-decoration:none\">进入后台查看</a></p></div>";
     }
 
     private String resultBody() {

@@ -5,6 +5,9 @@ export const fieldLabels = {
   'delivery.address': '收样地址', 'delivery.note': '寄送要求',
   entryCount: '参赛酒款数', pendingDeliveryCount: '待寄送酒款数',
   resultUrl: '结果页面链接', portalUrl: '赛事平台链接', resultTable: '比赛结果明细',
+  'competition.id': '赛事ID', 'brewery.name': '厂牌名称', 'brewery.contact': '厂牌联系人',
+  'batch.no': '报名批次号', 'batch.entryCount': '报名款数', 'batch.totalAmount': '应付金额',
+  'batch.submittedAt': '提交时间', entryTable: '酒款明细', adminEntriesUrl: '后台报名链接',
 }
 
 export function readableFields(text = '') {

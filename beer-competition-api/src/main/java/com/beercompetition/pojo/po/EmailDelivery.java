@@ -21,9 +21,11 @@ public class EmailDelivery {
     private Long id;
     private Long competitionId;
     private String eventCode;
+    private String recipientType;
     private Long recipientAccountId;
     private String recipientEmailEnc;
     private String recipientEmailHash;
+    private String dedupKey;
     private Integer resultVersion;
     private String subjectSnapshot;
     private String htmlBodySnapshot;

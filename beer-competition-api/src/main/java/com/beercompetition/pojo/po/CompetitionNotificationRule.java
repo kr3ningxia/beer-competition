@@ -22,6 +22,8 @@ public class CompetitionNotificationRule {
     private Long competitionId;
     private String eventCode;
     private Integer enabled;
+    private String recipientType;
+    private String recipientEmails;
     private String scheduleMode;
     private LocalDateTime scheduledAt;
     private Integer offsetMinutes;
