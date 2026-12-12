@@ -2854,6 +2854,7 @@ import {
   fetchCompetitionFeedbackReview,
   fetchCompetitionFeedbackReviewPage,
   fetchAdminEntryDetail,
+  fetchAwardCertificateTicket,
   fetchCompetitionCollection,
   fetchCompetitionCollectionQr,
   fetchCompetitionDetail,
@@ -8758,14 +8759,42 @@ async function handleAwardCertificateSelected(event) {
   }
 }
 
+function openCertificatePreview(blob, tab) {
+  const url = window.URL.createObjectURL(blob)
+  if (tab) {
+    tab.location.replace(url)
+  } else {
+    window.open(url, '_blank', 'noopener')
+  }
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 120000)
+}
+
 async function previewAwardCertificate(award) {
   if (!award?.id) return
+  // 同步打开空白页，避免等待接口后浏览器把新窗口当成非用户操作拦截
+  const tab = window.open('', '_blank')
   setCertificateActionBusy(award.id, true)
   try {
+    const ticket = await fetchAwardCertificateTicket(competition.value.id, award.id).catch(() => null)
+    if (ticket?.direct && ticket.url) {
+      try {
+        // OSS 默认域名会给 PDF 加 attachment，先取回字节再本地预览
+        const response = await fetch(ticket.url, { mode: 'cors', credentials: 'omit' })
+        if (!response.ok) {
+          throw new Error(`OSS ${response.status}`)
+        }
+        openCertificatePreview(await response.blob(), tab)
+        return
+      } catch {
+        // 直连失败时回退到应用内下载
+      }
+    }
+
+    // 本地存储、签名失败或直连失败时继续走原下载接口
     const blob = await downloadAwardCertificate(competition.value.id, award.id)
-    const url = window.URL.createObjectURL(blob)
-    window.open(url, '_blank', 'noopener,noreferrer')
-    window.setTimeout(() => window.URL.revokeObjectURL(url), 30000)
+    openCertificatePreview(blob, tab)
+  } catch {
+    if (tab) tab.close()
   } finally {
     setCertificateActionBusy(award.id, false)
   }

@@ -1,5 +1,6 @@
 package com.beercompetition.result;
 
+import com.beercompetition.pojo.vo.CertificateTicketVO;
 import com.beercompetition.pojo.vo.FileDownloadVO;
 import com.beercompetition.pojo.vo.PortalCompetitionResultVO;
 import com.beercompetition.pojo.vo.PortalResultDetailVO;
@@ -21,4 +22,6 @@ public interface PortalResultQueryService {
     PortalResultDetailVO getPortalResultDetail(Long entryId);
 
     FileDownloadVO downloadPortalResultCertificate(Long entryId);
+
+    CertificateTicketVO createPortalResultCertificateTicket(Long entryId);
 }

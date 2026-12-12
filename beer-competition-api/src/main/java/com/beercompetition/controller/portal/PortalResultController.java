@@ -2,6 +2,7 @@ package com.beercompetition.controller.portal;
 
 import com.beercompetition.common.result.Result;
 import com.beercompetition.controller.support.FileResponseHelper;
+import com.beercompetition.pojo.vo.CertificateTicketVO;
 import com.beercompetition.pojo.vo.PortalResultDetailVO;
 import com.beercompetition.pojo.vo.PortalResultSummaryVO;
 import com.beercompetition.result.PortalResultQueryService;
@@ -46,5 +47,13 @@ public class PortalResultController {
     @GetMapping("/{entryId}/certificate")
     public ResponseEntity<byte[]> resultCertificate(@PathVariable Long entryId) {
         return FileResponseHelper.attachment(portalResultQueryService.downloadPortalResultCertificate(entryId));
+    }
+
+    /**
+     * 获取当前厂商获奖证书的直连票据。
+     */
+    @GetMapping("/{entryId}/certificate-url")
+    public Result<CertificateTicketVO> resultCertificateUrl(@PathVariable Long entryId) {
+        return Result.success(portalResultQueryService.createPortalResultCertificateTicket(entryId));
     }
 }

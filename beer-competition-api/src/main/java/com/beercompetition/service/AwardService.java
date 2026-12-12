@@ -3,6 +3,7 @@ package com.beercompetition.service;
 import com.beercompetition.pojo.dto.AwardConfirmRequest;
 import com.beercompetition.pojo.vo.AwardResultVO;
 import com.beercompetition.pojo.vo.AwardRuleVO;
+import com.beercompetition.pojo.vo.CertificateTicketVO;
 import com.beercompetition.pojo.vo.FileDownloadVO;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -27,4 +28,6 @@ public interface AwardService {
     void deleteCertificate(Long competitionId, Long awardId);
 
     FileDownloadVO downloadCertificate(Long competitionId, Long awardId);
+
+    CertificateTicketVO createCertificateTicket(Long competitionId, Long awardId);
 }

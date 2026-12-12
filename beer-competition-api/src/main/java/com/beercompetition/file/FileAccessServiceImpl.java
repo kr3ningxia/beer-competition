@@ -26,14 +26,18 @@ import com.beercompetition.pojo.po.Competition;
 import com.beercompetition.pojo.vo.FileDownloadVO;
 import com.beercompetition.competition.collection.CompetitionCollectionServiceImpl;
 import com.beercompetition.service.CompetitionJudgePublicProfileService;
+import com.beercompetition.properties.StorageProperties;
 import com.beercompetition.service.support.AwardCertificateFileType;
+import com.beercompetition.storage.FileDownloadTicket;
 import com.beercompetition.storage.FileStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -67,6 +71,7 @@ public class FileAccessServiceImpl implements FileAccessService {
     private final PortalAccountMapper portalAccountMapper;
     private final CompetitionMapper competitionMapper;
     private final FileStorageService fileStorageService;
+    private final StorageProperties storageProperties;
     private final CompetitionAccessService competitionAccessService;
     private final CompetitionJudgePublicProfileService competitionJudgePublicProfileService;
 
@@ -95,6 +100,18 @@ public class FileAccessServiceImpl implements FileAccessService {
             return null;
         }
         return "/api/portal/public/files/" + asset.getId();
+    }
+
+    @Override
+    public Optional<FileDownloadTicket> createDownloadTicket(Long fileAssetId, boolean inline) {
+        FileAsset asset = requireAsset(fileAssetId);
+        authorizeCurrentUser(asset);
+        if (!StringUtils.hasText(asset.getStoragePath())) {
+            return Optional.empty();
+        }
+        long ttlSeconds = Math.max(60, storageProperties.getSignedUrlTtlSeconds());
+        return fileStorageService.presignDownload(asset.getStoragePath(),
+                Duration.ofSeconds(ttlSeconds), inline);
     }
 
     @Override

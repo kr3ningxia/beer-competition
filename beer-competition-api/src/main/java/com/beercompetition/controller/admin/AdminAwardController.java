@@ -5,6 +5,7 @@ import com.beercompetition.controller.support.FileResponseHelper;
 import com.beercompetition.pojo.dto.AwardConfirmRequest;
 import com.beercompetition.pojo.vo.AwardResultVO;
 import com.beercompetition.pojo.vo.AwardRuleVO;
+import com.beercompetition.pojo.vo.CertificateTicketVO;
 import com.beercompetition.service.AwardService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -93,5 +94,14 @@ public class AdminAwardController {
     public ResponseEntity<byte[]> downloadAwardCertificate(@PathVariable Long id,
                                                            @PathVariable Long awardId) {
         return FileResponseHelper.attachment(awardService.downloadCertificate(id, awardId));
+    }
+
+    /**
+     * 获取奖状直连票据，浏览器可直接从对象存储打开。
+     */
+    @GetMapping("/awards/{awardId}/certificate-url")
+    public Result<CertificateTicketVO> awardCertificateUrl(@PathVariable Long id,
+                                                           @PathVariable Long awardId) {
+        return Result.success(awardService.createCertificateTicket(id, awardId));
     }
 }

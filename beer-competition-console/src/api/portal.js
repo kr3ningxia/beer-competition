@@ -199,6 +199,13 @@ export function downloadPortalResultCertificate(entryId) {
   })
 }
 
+export function fetchPortalResultCertificateTicket(entryId) {
+  return request.get(`/api/portal/results/${entryId}/certificate-url`, {
+    authScope: 'portal',
+    silent: true,
+  })
+}
+
 export function updatePortalProfile(data) {
   return request.put('/api/portal/profile', data, { authScope: 'portal' })
 }

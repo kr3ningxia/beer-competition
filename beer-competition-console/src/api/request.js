@@ -61,7 +61,9 @@ service.interceptors.response.use(
       return payload.data
     }
     const message = payload.msg || '操作失败'
-    ElMessage.error(message)
+    if (!response.config?.silent) {
+      ElMessage.error(message)
+    }
     const businessError = new Error(message)
     businessError.userNotified = true
     return Promise.reject(businessError)
@@ -101,7 +103,9 @@ service.interceptors.response.use(
       error.userMessage = message
       return Promise.reject(error)
     }
-    ElMessage.error(message)
+    if (!config.silent) {
+      ElMessage.error(message)
+    }
     error.userNotified = true
     error.userMessage = message
     return Promise.reject(error)

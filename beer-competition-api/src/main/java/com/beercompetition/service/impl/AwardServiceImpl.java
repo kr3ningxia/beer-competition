@@ -37,6 +37,7 @@ import com.beercompetition.pojo.po.RoundResult;
 import com.beercompetition.pojo.po.RoundTable;
 import com.beercompetition.pojo.vo.AwardResultVO;
 import com.beercompetition.pojo.vo.AwardRuleVO;
+import com.beercompetition.pojo.vo.CertificateTicketVO;
 import com.beercompetition.pojo.vo.FileDownloadVO;
 import com.beercompetition.service.AwardService;
 import com.beercompetition.service.support.AwardCertificateFileType;
@@ -165,6 +166,30 @@ public class AwardServiceImpl implements AwardService {
                 .contentType(AwardCertificateFileType.resolveContentType(resolveCertificateFilename(award, asset)))
                 .content(fileAccessService.download(asset.getId()).getContent())
                 .build();
+    }
+
+    @Override
+    public CertificateTicketVO createCertificateTicket(Long competitionId, Long awardId) {
+        // 1) 校验奖项归属和证书文件
+        AwardResult award = requireAward(competitionId, awardId);
+        FileAsset asset = requireCertificateAsset(award);
+        String fileName = resolveCertificateFilename(award, asset);
+        String contentType = AwardCertificateFileType.resolveContentType(fileName);
+
+        // 2) 授权通过后生成 OSS 直连票据，存储不支持时返回兜底标记
+        return fileAccessService.createDownloadTicket(asset.getId(), true)
+                .map(ticket -> CertificateTicketVO.builder()
+                        .direct(true)
+                        .url(ticket.url())
+                        .expiresAt(ticket.expiresAt().toEpochMilli())
+                        .fileName(fileName)
+                        .contentType(contentType)
+                        .build())
+                .orElseGet(() -> CertificateTicketVO.builder()
+                        .direct(false)
+                        .fileName(fileName)
+                        .contentType(contentType)
+                        .build());
     }
 
     @Override

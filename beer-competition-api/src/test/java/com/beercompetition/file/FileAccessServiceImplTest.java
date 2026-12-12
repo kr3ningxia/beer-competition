@@ -13,11 +13,14 @@ import com.beercompetition.mapper.FileAssetMapper;
 import com.beercompetition.mapper.OrganizerApplicationMapper;
 import com.beercompetition.mapper.PortalAccountMapper;
 import com.beercompetition.pojo.enums.UserRole;
+import com.beercompetition.pojo.po.AwardResult;
 import com.beercompetition.pojo.po.BankTransferPayment;
 import com.beercompetition.pojo.po.Competition;
 import com.beercompetition.pojo.po.FileAsset;
+import com.beercompetition.properties.StorageProperties;
 import com.beercompetition.service.CompetitionJudgePublicProfileService;
 import com.beercompetition.pojo.vo.FileDownloadVO;
+import com.beercompetition.storage.FileDownloadTicket;
 import com.beercompetition.storage.FileStorageService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -26,9 +29,14 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
+
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -54,6 +62,8 @@ class FileAccessServiceImplTest {
     private CompetitionMapper competitionMapper;
     @Mock
     private FileStorageService fileStorageService;
+    @Mock
+    private StorageProperties storageProperties;
     @Mock
     private CompetitionAccessService competitionAccessService;
     @Mock
@@ -157,5 +167,37 @@ class FileAccessServiceImplTest {
                 .isInstanceOf(Exception.class)
                 .hasMessageContaining("评委头像暂未公开");
         verify(fileStorageService, never()).download(any());
+    }
+
+    @Test
+    void adminCanCreateCertificateDirectTicket() {
+        BaseContext.setCurrentUser(SessionUser.builder()
+                .userId(1L)
+                .role(UserRole.ADMIN.name())
+                .build());
+        FileAsset asset = FileAsset.builder()
+                .id(7L)
+                .organizerId(8L)
+                .businessType("AWARD_CERTIFICATE")
+                .storagePath("https://bucket.oss-cn-beijing.aliyuncs.com/AWARD_CERTIFICATE/demo.pdf")
+                .fileName("证书.pdf")
+                .build();
+        when(fileAssetMapper.selectById(7L)).thenReturn(asset);
+        when(awardResultMapper.selectOne(any())).thenReturn(
+                AwardResult.builder().id(11L).competitionId(9L).certificateAssetId(7L).build());
+        when(competitionMapper.selectById(9L)).thenReturn(
+                Competition.builder().id(9L).organizerId(8L).build());
+        when(storageProperties.getSignedUrlTtlSeconds()).thenReturn(900L);
+        Instant expiresAt = Instant.now().plusSeconds(900);
+        when(fileStorageService.presignDownload(
+                eq(asset.getStoragePath()), any(Duration.class), eq(true)))
+                .thenReturn(Optional.of(new FileDownloadTicket("https://signed.example/demo.pdf", expiresAt)));
+
+        Optional<FileDownloadTicket> ticket = fileAccessService.createDownloadTicket(7L, true);
+
+        assertThat(ticket).isPresent();
+        assertThat(ticket.get().url()).isEqualTo("https://signed.example/demo.pdf");
+        verify(fileStorageService).presignDownload(
+                eq(asset.getStoragePath()), any(Duration.class), eq(true));
     }
 }

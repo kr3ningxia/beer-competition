@@ -102,6 +102,7 @@ app:
     access-key-id: ${APP_ALIOSS_ACCESS_KEY_ID:}
     access-key-secret: ${APP_ALIOSS_ACCESS_KEY_SECRET:}
     bucket-name: ${APP_ALIOSS_BUCKET_NAME:}
+    signed-url-ttl-seconds: ${APP_STORAGE_SIGNED_URL_TTL_SECONDS:900}
   export:
     judge-h5-base-url: ${APP_JUDGE_H5_BASE_URL:http://localhost:5174}
   beer-coin:

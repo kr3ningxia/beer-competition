@@ -13,4 +13,8 @@ public class StorageProperties {
     private String accessKeyId;
     private String accessKeySecret;
     private String bucketName;
+    /**
+     * OSS 直连地址有效期，默认 15 分钟，覆盖 PDF 查看器的分段请求。
+     */
+    private long signedUrlTtlSeconds = 900;
 }

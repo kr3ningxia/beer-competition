@@ -1,5 +1,9 @@
 package com.beercompetition.file;
 
+import com.beercompetition.storage.FileDownloadTicket;
+
+import java.util.Optional;
+
 /**
  * 根据文件元数据及其关联业务资源校验读取和管理权限。
  *
@@ -23,6 +27,14 @@ public interface FileAccessService {
      * 生成受控公共文件地址；敏感文件返回 {@code null}。
      */
     String publicUrl(Long fileAssetId);
+
+    /**
+     * 校验当前身份后生成文件直连票据，存储不支持时返回空。
+     *
+     * @param fileAssetId 文件资产 ID
+     * @param inline      true 为预览，false 为附件下载
+     */
+    Optional<FileDownloadTicket> createDownloadTicket(Long fileAssetId, boolean inline);
 
     /**
      * 要求当前身份可以下载指定文件。

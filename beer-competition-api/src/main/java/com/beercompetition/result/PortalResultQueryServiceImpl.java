@@ -29,6 +29,7 @@ import com.beercompetition.pojo.po.FileAsset;
 import com.beercompetition.pojo.po.PortalAccount;
 import com.beercompetition.pojo.po.RoundResult;
 import com.beercompetition.pojo.po.ScoreRecord;
+import com.beercompetition.pojo.vo.CertificateTicketVO;
 import com.beercompetition.pojo.vo.FileDownloadVO;
 import com.beercompetition.pojo.vo.PortalAwardEntryVO;
 import com.beercompetition.pojo.vo.PortalCompetitionResultVO;
@@ -199,24 +200,53 @@ public class PortalResultQueryServiceImpl implements PortalResultQueryService {
 
     @Override
     public FileDownloadVO downloadPortalResultCertificate(Long entryId) {
-        // 1) 查询并校验当前厂商酒款
+        // 1) 查询并校验当前厂商酒款和奖状文件
+        PortalCertificateTarget target = requirePortalCertificate(entryId);
+        String fileName = resolveCertificateFilename(target.award(), target.asset());
+
+        // 2) 读取并返回文件内容，作为不支持直连时的兜底
+        return FileDownloadVO.builder()
+                .fileName(fileName)
+                .contentType(AwardCertificateFileType.resolveContentType(fileName))
+                .content(fileAccessService.download(target.asset().getId()).getContent())
+                .build();
+    }
+
+    @Override
+    public CertificateTicketVO createPortalResultCertificateTicket(Long entryId) {
+        // 1) 查询并校验当前厂商酒款和奖状文件
+        PortalCertificateTarget target = requirePortalCertificate(entryId);
+        String fileName = resolveCertificateFilename(target.award(), target.asset());
+        String contentType = AwardCertificateFileType.resolveContentType(fileName);
+
+        // 2) 授权通过后生成 OSS 直连票据
+        return fileAccessService.createDownloadTicket(target.asset().getId(), false)
+                .map(ticket -> CertificateTicketVO.builder()
+                        .direct(true)
+                        .url(ticket.url())
+                        .expiresAt(ticket.expiresAt().toEpochMilli())
+                        .fileName(fileName)
+                        .contentType(contentType)
+                        .build())
+                .orElseGet(() -> CertificateTicketVO.builder()
+                        .direct(false)
+                        .fileName(fileName)
+                        .contentType(contentType)
+                        .build());
+    }
+
+    private PortalCertificateTarget requirePortalCertificate(Long entryId) {
         PortalAccount account = requirePortalAccount();
         BeerEntry entry = requireOwnedEntry(entryId, account.getBreweryId());
         Competition competition = competitionMapper.selectById(entry.getCompetitionId());
         if (!isResultPublished(competition, entry)) {
             throw new ResourceNotFoundException("奖状暂未开放下载");
         }
-
-        // 2) 查询已发布奖项和奖状文件
         AwardResult award = findDownloadableAward(entry.getId());
-        FileAsset asset = requireCertificateAsset(award);
+        return new PortalCertificateTarget(award, requireCertificateAsset(award));
+    }
 
-        // 3) 读取并返回文件内容
-        return FileDownloadVO.builder()
-                .fileName(resolveCertificateFilename(award, asset))
-                .contentType(AwardCertificateFileType.resolveContentType(resolveCertificateFilename(award, asset)))
-                .content(fileAccessService.download(asset.getId()).getContent())
-                .build();
+    private record PortalCertificateTarget(AwardResult award, FileAsset asset) {
     }
 
     private List<AwardResult> listPublishedAwards(Long competitionId) {

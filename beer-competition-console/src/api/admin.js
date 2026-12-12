@@ -417,6 +417,13 @@ export function downloadAwardCertificate(competitionId, awardId) {
   })
 }
 
+export function fetchAwardCertificateTicket(competitionId, awardId) {
+  return request.get(`/api/admin/competitions/${competitionId}/awards/${awardId}/certificate-url`, {
+    authScope: 'admin',
+    silent: true,
+  })
+}
+
 export function exportCompetitionScoringData(competitionId) {
   return request.get(`/api/admin/competitions/${competitionId}/exports/scoring`, {
     authScope: 'admin',

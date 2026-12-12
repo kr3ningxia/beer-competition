@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="results-page">
     <section class="result-hero">
       <div>
@@ -240,7 +240,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { downloadPortalResultCertificate, fetchPortalResultDetail, fetchPortalResults } from '@/api/portal'
+import { downloadPortalResultCertificate, fetchPortalResultCertificateTicket, fetchPortalResultDetail, fetchPortalResults } from '@/api/portal'
 import { entryStatusMeta, isEntryAwarded, isEntryResultPublished, isEntryStored } from './portalViewModels'
 
 const route = useRoute()
@@ -500,18 +500,39 @@ function readableComment(value, fallback) {
   return normalized
 }
 
+function saveCertificateBlob(blob, filename) {
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename || buildCertificateFilename(blob)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 120000)
+}
+
 async function downloadCertificate() {
   if (!selectedEntry.value?.entryId || !selectedEntry.value?.certificateAvailable) return
   try {
+    const ticket = await fetchPortalResultCertificateTicket(selectedEntry.value.entryId).catch(() => null)
+    if (ticket?.direct && ticket.url) {
+      try {
+        // OSS 默认域名会给 PDF 加 attachment，先取回字节再按原文件名保存
+        const response = await fetch(ticket.url, { mode: 'cors', credentials: 'omit' })
+        if (!response.ok) {
+          throw new Error(`OSS ${response.status}`)
+        }
+        saveCertificateBlob(await response.blob(),
+          ticket.fileName || selectedEntry.value.certificateFilename)
+        return
+      } catch {
+        // 直连失败时回退到应用内下载
+      }
+    }
+
+    // 本地存储、签名失败或直连失败时继续走原下载接口
     const blob = await downloadPortalResultCertificate(selectedEntry.value.entryId)
-    const url = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = selectedEntry.value.certificateFilename || buildCertificateFilename(blob)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    window.URL.revokeObjectURL(url)
+    saveCertificateBlob(blob, selectedEntry.value.certificateFilename)
   } catch {
     ElMessage.error('证书暂未开放下载')
   }
